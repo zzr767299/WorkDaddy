@@ -2535,7 +2535,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '未能更新余额': 'Balance could not be refreshed',
     '上次余额': 'Last known balance',
     '余额暂不可用': 'Balance unavailable',
-    '仅统计已更新账号': 'Includes only refreshed accounts',
+    '含上次余额': 'Includes last known balances',
+    '部分余额不可用': 'Some balances unavailable',
+    '另有不限量账号': 'Unlimited accounts shown separately',
+    '上次核实的积分到期分布': 'Last verified credit expiry distribution',
     '不参与个人签到': 'Personal check-in not applicable',
     '签到状态待确认': 'Check-in not yet confirmed',
     '最近积分到期': 'Next credit expiry',
@@ -3392,8 +3395,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     }
     (accounts || []).forEach(function (account) {
-      if (account.creditExpired || isIdentityExpired(account) || typeof account.credits !== 'number' || !isFinite(account.credits)) { unavailable++; return; }
-      if (account.creditUnlimited) { unlimited++; return; }
+      var kind = creditBalanceKind(account);
+      if (kind === 'unavailable') { unavailable++; return; }
+      if (kind === 'unlimited') { unlimited++; return; }
       var balance = Math.max(0, account.credits);
       var segments = Array.isArray(account.creditSegments) ? account.creditSegments : [];
       var accountName = account.nickname || account.uid || '未命名账号';
@@ -3419,6 +3423,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (b.days === null) return -1;
       return a.days - b.days;
     }), accountCount: (accounts || []).length, unavailable: unavailable, unlimited: unlimited };
+  }
+
+  function creditBalanceKind(a) {
+    if (!a || a.creditExpired || (typeof a.creditStale !== 'boolean' && isIdentityExpired(a))) return 'unavailable';
+    if (a.creditUnlimited) return 'unlimited';
+    if (typeof a.credits !== 'number' || !isFinite(a.credits) || a.credits < 0) return 'unavailable';
+    return a.creditStale ? 'previous' : 'current';
   }
 
   function creditOpacity(days) {
@@ -8301,7 +8312,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }).join('') || '<div class="wbs-empty">暂无可汇总积分</div>') + '</div>' +
           '<div class="wbs-credit-summary-foot">' + summary.accountCount + ' 个账号' +
           (summary.unavailable ? ' · ' + summary.unavailable + ' 个未获取余额' : '') +
-          (summary.unlimited ? ' · ' + summary.unlimited + ' 个不限量' : '') + '</div>';
+          (summary.unlimited ? ' · ' + summary.unlimited + ' 个不限量' : '') +
+          (state.accounts.some(function (a) { return creditBalanceKind(a) === 'previous'; }) ? ' · 含上次余额' : '') + '</div>';
         popup.hidden = false; button.setAttribute('aria-expanded', 'true');
         var rect = button.getBoundingClientRect();
         popup.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8)) + 'px';
@@ -17229,7 +17241,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return (lines[0] || '积分') + '\n' + (lines[1] || '') + '\n' + (lines[2] || '') + '\n' + accountName;
     }
 
-    function creditBarHtml(credits, segments) {
+    function creditBarHtml(credits, segments, previous) {
       var list = Array.isArray(segments) ? segments.filter(function (s) { return s && Number(s.remaining) > 0; }) : [];
       if (!list.length && Number(credits) > 0) {
         list = [{ remaining: Number(credits), total: Number(credits), expiresAt: null, source: '积分' }];
@@ -17243,7 +17255,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var attrTip = esc(tip).replace(/"/g, '&quot;');
         return '<span class="wbs-credit-segment" style="--wbs-credit-alpha:' + creditOpacity(segment.expiresAt ? (Number(segment.expiresAt) - Date.now()) / 86400000 : null).toFixed(5) + ';flex:' + weight.toFixed(4) + ' 1 0" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
       }).join('');
-      return '<div class="wbs-credit-bar" role="img" aria-label="积分到期分布">' + cells + '</div>';
+      return '<div class="wbs-credit-bar" role="img" aria-label="' + (previous ? '上次核实的积分到期分布' : '积分到期分布') + '">' + cells + '</div>';
     }
 
     function todayUsageHtml(a) {
@@ -17347,10 +17359,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var expiryLabel = account && (account.creditStale || account.creditDetailsStale) ? '上次核实的积分到期' : '最近积分到期';
       var expiryHtml = displayDate ? '<div class="wbs-credit-hint">' + expiryLabel + '：' + esc(displayDate) + '</div>'
         : account && account.creditDetailsStale ? '<div class="wbs-credit-hint">积分到期暂不可用</div>' : '';
-      if (account && account.creditStale === true) {
+      if (account && account.creditStale === true && !account.creditExpired) {
         var previous = account.creditUnlimited ? '不限量' : typeof credits === 'number' && isFinite(credits) ? fmtCredits(credits) : '';
+        var previousBar = !account.creditUnlimited && typeof credits === 'number' && credits > 0 && isFinite(credits)
+          ? creditBarHtml(credits, segments || [], true) : '';
         return '<div class="wbs-credit-block"><div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-na">' +
-          (previous ? '上次余额：' + esc(previous) : '余额暂不可用') + '</span></div></div>' + expiryHtml + '</div>';
+          (previous ? '上次余额：' + esc(previous) : '余额暂不可用') + '</span></div></div>' + previousBar + expiryHtml + '</div>';
       }
       // 登录身份过期：展示可诊断文案（token 被服务端拒绝时不伪造积分，也不整格隐藏）
       if ((typeof account?.creditStale !== 'boolean' && isIdentityExpired(account)) || (account && account.creditExpired)) {
@@ -17368,7 +17382,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (credits === null) return '<div class="wbs-credit-block"><div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-na">-</span></div>' + usage + '</div></div>';
       return '<div class="wbs-credit-block">' +
         '<div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-total">' + CREDIT_ICON + '<b>' + fmtCredits(credits) + '</b></span></div>' + usage + '</div>' +
-        creditBarHtml(credits, segments) + expiryHtml +
+        creditBarHtml(credits, segments, account && account.creditDetailsStale === true) + expiryHtml +
         '</div>';
     }
 
@@ -18622,11 +18636,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!count || !total) return;
       count.textContent = String(state.accounts.length);
       if (state.accounts.some(function (a) { return typeof a.creditStale === 'boolean'; })) {
-        var currentBalances = state.accounts.filter(function (a) {
-          return a.creditStale === false && !a.creditExpired && typeof a.credits === 'number' && isFinite(a.credits);
+        var sum = 0, counted = 0, hasPrevious = false, hasMissing = false, hasUnlimited = false;
+        state.accounts.forEach(function (a) {
+          var kind = creditBalanceKind(a);
+          if (kind === 'unavailable') { hasMissing = true; return; }
+          if (kind === 'unlimited') { hasUnlimited = true; hasPrevious = hasPrevious || a.creditStale === true; return; }
+          sum += a.credits;
+          counted++;
+          hasPrevious = hasPrevious || kind === 'previous';
         });
-        var verifiedTotal = currentBalances.reduce(function (sum, a) { return sum + a.credits; }, 0);
-        total.textContent = currentBalances.length ? fmtCredits(verifiedTotal) + (currentBalances.length < state.accounts.length ? ' · 仅统计已更新账号' : '') : '余额暂不可用';
+        total.textContent = (counted ? fmtCredits(sum) : hasUnlimited ? '不限量' : '余额暂不可用') +
+          (hasPrevious ? ' · 含上次余额' : '') +
+          (hasMissing && (counted || hasUnlimited) ? ' · 部分余额不可用' : '') +
+          (counted && hasUnlimited ? ' · 另有不限量账号' : '');
         return;
       }
       if (!state.accounts.length) {

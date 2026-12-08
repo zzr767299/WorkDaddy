@@ -46,6 +46,38 @@ test('credit totals exclude expired identities even when they have cached balanc
   assert.equal(context.state.creditSummaryValue, 20);
 });
 
+test('the total includes the inactive account snapshot and labels it as a previous balance', () => {
+  const nodes = { '#wbs-acct-count': {}, '#wbs-acct-total': {} };
+  const context = { state: { accounts: [
+    { credits: 3207.32, creditStale: false },
+    { credits: 1636.55, creditStale: true, expired: true },
+  ] }, accountsPane: { querySelector: selector => nodes[selector] },
+  isIdentityExpired: a => !!a.expired,
+  fmtCredits: n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) };
+  const start = source.indexOf('    function updateAccountSummary()');
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('  function summarizeCreditDays('), source.indexOf('  function checkinHtml(')), context);
+  vm.runInContext(source.slice(start, source.indexOf('    function rotationToday(', start)), context);
+  context.updateAccountSummary();
+  assert.equal(nodes['#wbs-acct-total'].textContent, '4,843.87 · 含上次余额');
+  context.state.accounts[1].credits = null;
+  context.updateAccountSummary();
+  assert.equal(nodes['#wbs-acct-total'].textContent, '3,207.32 · 部分余额不可用');
+});
+
+test('inactive accounts retain their last credit bar and package date beside the previous balance', () => {
+  const start = source.indexOf('    function creditBlockHtml(');
+  const context = { fmtCredits: n => n.toFixed(2), fmtDateTimeSeconds: () => '2027-01-01 00:00:00',
+    esc: String, isIdentityExpired: () => false, accountStatusTagsHtml: () => '', CREDIT_ICON: '',
+    creditBarHtml: (amount, segments, previous) => `<bar amount="${amount}" packages="${segments.length}" previous="${previous}"></bar>` };
+  vm.runInNewContext(source.slice(start, source.indexOf('    function nearestCreditExpiry(', start)), context);
+  const html = context.creditBlockHtml(1636.55, [{ remaining: 1636.55, expiresAt: Date.now() + 86400000 }], { creditStale: true });
+  assert.match(html, /上次余额：1636\.55/);
+  assert.match(html, /<bar amount="1636.55" packages="1" previous="true">/);
+  assert.match(html, /上次核实的积分到期：2027-01-01/);
+  assert.doesNotMatch(context.creditBlockHtml(null, [], { creditStale: true }), /<bar/);
+});
+
 test('summary scrollbars appear only while scrolling and reset on close or reinjection', () => {
   const listeners = new Map(), timers = new Map(); let serial = 0;
   const element = () => { const classes = new Set(); return { hidden: true, classes,
