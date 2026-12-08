@@ -342,6 +342,41 @@ async function fetchGrowthTodayActive(accessToken, options = {}) {
   }
 }
 
+function normalizeGrowthStreak(data) {
+  const days = data && data.streak && data.streak.days;
+  if (!Number.isSafeInteger(days) || days < 0) throw new Error('成长活跃接口缺少有效连续天数');
+  const streak = data.streak || {};
+  const makeupCards = data.makeup_cards && Number.isSafeInteger(data.makeup_cards.balance) && data.makeup_cards.balance >= 0
+    ? data.makeup_cards.balance : null;
+  const redemption = data.redemption_status && typeof data.redemption_status === 'object' ? data.redemption_status : {};
+  const progressDays = Number.isSafeInteger(redemption.remaining_days) && redemption.remaining_days >= 0
+    ? redemption.remaining_days : days;
+  const configured = Array.isArray(redemption.tiers) ? redemption.tiers : [];
+  const tiers = STREAK_TIER_DEFAULTS.map((fallback) => {
+    const source = configured.find((tier) => tier && tier.tier === fallback.tier) || {};
+    const tierDays = Number.isSafeInteger(source.days) && source.days > 0 ? source.days : fallback.days;
+    const status = String(redemption[`tier_${fallback.tier}_status`] || source.status || 'locked');
+    return {
+      key: fallback.tier,
+      days: tierDays,
+      status,
+      credit: tierRewardCount(source.credit, fallback.credit),
+      energy: tierRewardCount(source.energy, fallback.energy),
+      cards: tierRewardCount(source.cards, fallback.cards),
+      chances: tierRewardCount(source.chances, fallback.chances),
+    };
+  });
+  return {
+    days,
+    progressDays,
+    nextTier: typeof streak.next_tier === 'string' ? streak.next_tier : null,
+    nextTierRemaining: Number.isSafeInteger(streak.next_tier_remaining) && streak.next_tier_remaining >= 0
+      ? streak.next_tier_remaining : null,
+    makeupCards,
+    tiers,
+  };
+}
+
 /** Official growth-center calendar reads data.streak.days (not monthly totals or heatmap score). */
 async function fetchGrowthStreak(accessToken, options = {}) {
   const apiHost = String(options.apiHost || 'https://www.workbuddy.cn').replace(/\/+$/, '');
@@ -355,38 +390,7 @@ async function fetchGrowthStreak(accessToken, options = {}) {
       headers: requestHeaders(apiHost, accessToken, { referer: `${apiHost}/profile/growth-center` }),
     });
     const data = await readJsonResponse(response, '成长活跃');
-    const days = data && data.streak && data.streak.days;
-    if (!Number.isSafeInteger(days) || days < 0) throw new Error('成长活跃接口缺少有效连续天数');
-    const streak = data.streak || {};
-    const makeupCards = data.makeup_cards && Number.isSafeInteger(data.makeup_cards.balance) && data.makeup_cards.balance >= 0
-      ? data.makeup_cards.balance : null;
-    const redemption = data.redemption_status && typeof data.redemption_status === 'object' ? data.redemption_status : {};
-    const progressDays = Number.isSafeInteger(redemption.remaining_days) && redemption.remaining_days >= 0
-      ? redemption.remaining_days : days;
-    const configured = Array.isArray(redemption.tiers) ? redemption.tiers : [];
-    const tiers = STREAK_TIER_DEFAULTS.map((fallback) => {
-      const source = configured.find((tier) => tier && tier.tier === fallback.tier) || {};
-      const tierDays = Number.isSafeInteger(source.days) && source.days > 0 ? source.days : fallback.days;
-      const status = String(redemption[`tier_${fallback.tier}_status`] || source.status || 'locked');
-      return {
-        key: fallback.tier,
-        days: tierDays,
-        status,
-        credit: tierRewardCount(source.credit, fallback.credit),
-        energy: tierRewardCount(source.energy, fallback.energy),
-        cards: tierRewardCount(source.cards, fallback.cards),
-        chances: tierRewardCount(source.chances, fallback.chances),
-      };
-    });
-    return {
-      days,
-      progressDays,
-      nextTier: typeof streak.next_tier === 'string' ? streak.next_tier : null,
-      nextTierRemaining: Number.isSafeInteger(streak.next_tier_remaining) && streak.next_tier_remaining >= 0
-        ? streak.next_tier_remaining : null,
-      makeupCards,
-      tiers,
-    };
+    return normalizeGrowthStreak(data);
   } catch (error) {
     if (error && error.name === 'AbortError') throw new Error('成长活跃接口请求超时');
     throw error;
@@ -488,4 +492,4 @@ function createGrowthStreakCache(load, options = {}) {
   return { get, peek };
 }
 
-module.exports = { fetchGrowthTodayActive, activateGrowthAccount, fetchGrowthStreak, claimGrowthStreakReward, createGrowthStreakCache };
+module.exports = { fetchGrowthTodayActive, activateGrowthAccount, fetchGrowthStreak, claimGrowthStreakReward, createGrowthStreakCache, normalizeGrowthStreak };

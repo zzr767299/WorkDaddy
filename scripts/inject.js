@@ -2524,6 +2524,28 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '收起': 'Collapse',
     '输入框仍有内容，未确认发送；不会自动重发': 'The composer still contains text, so sending was not confirmed. It will not be retried automatically',
     '派猫猫旅行': 'Send Buddy traveling',
+    '绑定网页登录': 'Link WorkBuddy web sign-in',
+    '请在新窗口登录要绑定的个人账号': 'Sign in to the personal account in the new window.',
+    '网页登录已绑定': 'WorkBuddy web sign-in linked.',
+    '无法绑定网页登录': 'Could not link WorkBuddy web sign-in.',
+    '为已绑定网页登录的个人账号自动派猫猫、领取旅行礼物。': 'Send Buddy traveling and claim gifts for linked personal accounts.',
+    '依次为已绑定网页登录的个人账号签到，不切换客户端。今日已签到则跳过。': 'Check in for linked personal accounts without switching the desktop app. Skip accounts already checked in today.',
+    '已签到': 'Checked in',
+    '请先打开 WorkBuddy 客户端': 'Open WorkBuddy first.',
+    '未能更新余额': 'Balance could not be refreshed',
+    '上次余额': 'Last known balance',
+    '余额暂不可用': 'Balance unavailable',
+    '仅统计已更新账号': 'Includes only refreshed accounts',
+    '不参与个人签到': 'Personal check-in not applicable',
+    '签到状态待确认': 'Check-in not yet confirmed',
+    '最近积分到期': 'Next credit expiry',
+    '上次核实的积分到期': 'Last verified credit expiry',
+    '积分到期暂不可用': 'Credit expiry unavailable',
+    '登录有效期至': 'Sign-in valid until',
+    '个人版网页登录失效时，请在自动化页重新绑定': 'Relink the personal account on the Automation tab if the web sign-in has expired.',
+    '当前账号官方签到': 'Check in via WorkBuddy',
+    '当前账号签到未确认，请查看上一步日志': 'Check-in was not confirmed. See the previous log entry.',
+    '通过前台 WorkBuddy 首页的官方签到卡为当前登录账号签到。只记录官方确认的结果；切换账号请使用 WorkBuddy 正常登录流程。': 'Check in for the active account using the card on the WorkBuddy home screen. Only confirmed results are saved. Use the normal WorkBuddy sign-in flow to change accounts.',
     '自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。': 'Select an owned Buddy, send it traveling, and claim travel gifts. Accounts without an adopted Buddy are skipped until the agreement is accepted and Buddy is unlocked on the official site. Requires WorkDaddy 1.2.66 or later.',
     '账号 {account}：开始检查猫猫旅行': 'Account {account}: Checking Buddy travel', '当前 Buddy 查询失败': 'Could not load current Buddy', 'Buddy 列表查询失败': 'Could not load Buddy list',
     '账号 {account}：尚未领养 Buddy，跳过旅行；请先在官网同意领养协议并解锁': 'Account {account}: No adopted Buddy. Accept the agreement and unlock Buddy on the official site first.',
@@ -3148,11 +3170,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       },
       "daily-growth-and-buddy": {
         "name": ["派猫猫旅行"],
-        "description": ["自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。"]
+        "description": ["自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。",
+          "为已绑定网页登录的个人账号自动派猫猫、领取旅行礼物。"]
       },
       "daily-account-checkin": {
-        "name": ["循环账号静默签到"],
-        "description": ["使用各账号 token 签到，不切换当前账号；跳过今日已签到账号。每小时、客户端加载和打开面板时检查。"]
+        "name": ["循环账号静默签到", "当前账号官方签到"],
+        "description": [
+          "使用各账号 token 签到，不切换当前账号；跳过今日已签到账号。每小时、客户端加载和打开面板时检查。",
+          "依次为已绑定网页登录的个人账号签到，不切换客户端。今日已签到则跳过。",
+          "通过前台 WorkBuddy 首页的官方签到卡为当前登录账号签到。只记录官方确认的结果；切换账号请使用 WorkBuddy 正常登录流程。"
+        ]
       }
     };
     var values = task && defaults[task.id] && defaults[task.id][field];
@@ -3453,8 +3480,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
   function checkinHtml(a) {
     if (WBS_PROFILE_IS_AI || CAPS.checkin === false) return '';
+    if (a && a.growthEligible === false) return '<span class="wbs-ck wbs-checkin-tag pending" title="不参与个人签到">不参与个人签到</span>';
     var checked = isCheckedInToday(a);
-    return '<span class="wbs-ck wbs-checkin-tag ' + (checked ? 'ok' : 'pending') + '" title="' + (checked ? '今日已签到' : '今日未签到') + '">' + (checked ? '今日已签到' : '今日未签到') + '</span>';
+    var label = checked ? '今日已签到' : a && a.growthEligible === true ? '签到状态待确认' : '今日未签到';
+    return '<span class="wbs-ck wbs-checkin-tag ' + (checked ? 'ok' : 'pending') + '" title="' + label + '">' + label + '</span>';
   }
 
   function isCheckedInToday(a) {
@@ -7737,11 +7766,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function positionStatusPopover(anchor, placement) {
       if (!statusPopover || !anchor) return;
       var rect = anchor.getBoundingClientRect();
-      var tipRect = statusPopover.getBoundingClientRect();
       var gap = 8;
       var left;
       var top;
-      if (placement === 'side') {
+      statusPopover.style.maxWidth = '';
+      var dailySide = placement === 'side' && statusPopover.classList.contains('is-daily') && panel;
+      var panelRect = dailySide && panel.getBoundingClientRect();
+      var leftRoom = panelRect ? panelRect.left - 2 * gap : 0;
+      var rightRoom = panelRect ? window.innerWidth - panelRect.right - 2 * gap : 0;
+      var besidePanel = Math.max(leftRoom, rightRoom) >= 280;
+      if (dailySide && besidePanel) statusPopover.style.maxWidth = Math.floor(Math.max(leftRoom, rightRoom)) + 'px';
+      var tipRect = statusPopover.getBoundingClientRect();
+      if (dailySide && besidePanel) {
+        left = leftRoom >= rightRoom ? panelRect.left - tipRect.width - gap : panelRect.right + gap;
+        top = rect.top - gap;
+      } else if (placement === 'side') {
         left = rect.left - tipRect.width - gap;
         if (left < 8) left = rect.right + gap;
         top = rect.top - 8;
@@ -7826,6 +7865,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!root) return;
       root.classList.toggle('wbs-acct-note-hover-off', !accountNoteHoverEnabled());
     }
+    function setupRewardsLink(container, linkClass) {
+      if (!(container && WBS_PLATFORM === 'win32' && PROFILE_ID === 'workbuddy-cn')) return;
+      var link = document.createElement('button');
+      link.type = 'button';
+      link.className = linkClass;
+      link.textContent = '绑定网页登录';
+      container.appendChild(link);
+      listen(link, 'click', function () {
+        if (link.disabled) return;
+        link.disabled = true;
+        function failed(message) {
+          link.disabled = false;
+          if (alive) toast(message || '无法绑定网页登录', true, root);
+        }
+        function poll() {
+          if (!alive) return;
+          api('/api/automations/rewards-account').then(function (result) {
+            if (!alive) return;
+            if (result.status === 'opening' || result.status === 'waiting') setBuildTimeout(poll, 1600);
+            else if (result.status === 'bound') {
+              link.disabled = false;
+              toast('网页登录已绑定', false, root);
+              refresh();
+            } else failed(result.message);
+          }).catch(function () { failed(); });
+        }
+        api('/api/automations/rewards-account', { method: 'POST' }).then(function () {
+          toast('请在新窗口登录要绑定的个人账号', false, root);
+          poll();
+        }).catch(function (error) { failed(error.message); });
+      });
+    }
     applyAccountNoteHoverState();
     // 账号 pane 初始化：顶部 导出/导入 工具栏 + 列表容器 + 底部退出登录按钮（原 foot 的 logout 迁移到账号 tab）
     if (accountsPane) {
@@ -7850,6 +7921,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-acct-list"></div>' +
         '<button class="wbs-logout-btn" type="button" data-act="logout">' + LOGOUT_SVG + '<span>登录新账号</span></button>' +
         '<input type="file" id="wbs-import-file" accept=".json,application/json" style="display:none">';
+      setupRewardsLink(accountsPane, 'wbs-auto-textbtn wbs-account-web-link');
       root.querySelector('[data-act="account-more"]').addEventListener('click', openAccountOrderModal);
       setupCreditSummary();
       setupDailyProgressPopover();
@@ -9846,7 +9918,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var check = automationState.batchMode ? '<label class="wbs-auto-check"><input type="checkbox" data-auto-select="' + escAttr(task.id) + '"' + (automationState.selected[task.id] ? ' checked' : '') + '><span></span></label>' : '';
           var stateClass = active ? 'running' : !task.enabled && !task.manualRunnable ? 'off' : 'idle';
           var action = running ? '<button type="button" class="wbs-auto-icon is-running' + (stopping ? ' is-stopping' : '') + '" data-auto-stop="' + escAttr(run.id) + '" title="' + (stopping ? '正在停止…' : '停止本次执行') + '" aria-label="' + (stopping ? '正在停止…' : '停止本次执行') + '" aria-busy="true"' + (stopping ? ' disabled' : '') + '>' + (stopping ? AUTO_STOPPING_SVG : AUTO_STOP_SVG) + '</button>'
-            : task.manualRunnable ? '<button type="button" class="wbs-auto-icon" data-auto-run="' + escAttr(task.id) + '" title="立即运行" aria-label="立即运行">' + MODEL_ENABLE_SVG + '</button>' : '';
+            : (task.manualRunnable || task.rewardsRunnable) ? '<button type="button" class="wbs-auto-icon" data-auto-run="' + escAttr(task.id) + '" title="立即运行" aria-label="立即运行">' + MODEL_ENABLE_SVG + '</button>' : '';
           var update = typeof updateForTask === 'function' ? updateForTask(task) : null;
           row.innerHTML = '<div class="wbs-auto-row-head">' + check + '<div class="wbs-auto-name"' + (wbsBuiltinAutomationText(task, 'name') ? '' : ' data-wbs-i18n-skip="1"') + ' title="' + escAttr(task.name) + '">' + esc(task.name) + (update ? '<span class="wbs-auto-update-badge">有新版</span>' : '') + '</div>' +
             '<button type="button" class="wbs-auto-review" data-auto-review="' + escAttr(task.id) + '" title="安全评估"' + (automationState.reviewingId ? ' disabled' : '') + '>' + (automationState.reviewingId === task.id ? '评估中…' : '安全评估') + '</button>' +
@@ -10309,6 +10381,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       automationPane.querySelector('#wbs-auto-export').addEventListener('click', exportAutomationTasks);
       automationPane.querySelector('#wbs-auto-pick').addEventListener('click', startPicker);
       automationPane.querySelector('#wbs-auto-cap').addEventListener('click', showCapabilities);
+      setupRewardsLink(automationPane.querySelector('.wbs-auto-toolbar'), 'wbs-auto-textbtn');
       automationPane.querySelector('#wbs-auto-create').addEventListener('click', showExamples);
       automationPane.querySelector('#wbs-auto-discover').addEventListener('click', showAutomationDiscovery);
       automationPane.querySelector('#wbs-auto-batch').addEventListener('click', function () { automationState.batchMode = true; automationPane.querySelector('#wbs-auto-normal-actions').style.display = 'none'; automationPane.querySelector('#wbs-auto-batch-actions').style.display = 'flex'; syncBatchControls(); render(); });
@@ -17263,8 +17336,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function creditBlockHtml(credits, segments, account) {
+      var expiry = null;
+      if (account && typeof account.creditStale === 'boolean' && !account.creditUnlimited) {
+        (Array.isArray(segments) ? segments : []).forEach(function (s) {
+          var time = s && Number(s.expiresAt);
+          if (s && Number(s.remaining) > 0 && isFinite(time) && time > Date.now() && (expiry === null || time < expiry)) expiry = time;
+        });
+      }
+      var displayDate = expiry === null ? '' : fmtDateTimeSeconds(expiry);
+      var expiryLabel = account && (account.creditStale || account.creditDetailsStale) ? '上次核实的积分到期' : '最近积分到期';
+      var expiryHtml = displayDate ? '<div class="wbs-credit-hint">' + expiryLabel + '：' + esc(displayDate) + '</div>'
+        : account && account.creditDetailsStale ? '<div class="wbs-credit-hint">积分到期暂不可用</div>' : '';
+      if (account && account.creditStale === true) {
+        var previous = account.creditUnlimited ? '不限量' : typeof credits === 'number' && isFinite(credits) ? fmtCredits(credits) : '';
+        return '<div class="wbs-credit-block"><div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-na">' +
+          (previous ? '上次余额：' + esc(previous) : '余额暂不可用') + '</span></div></div>' + expiryHtml + '</div>';
+      }
       // 登录身份过期：展示可诊断文案（token 被服务端拒绝时不伪造积分，也不整格隐藏）
-      if (isIdentityExpired(account) || (account && account.creditExpired)) {
+      if ((typeof account?.creditStale !== 'boolean' && isIdentityExpired(account)) || (account && account.creditExpired)) {
         return '<div class="wbs-credit-block"><div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-na">登录身份过期</span></div></div></div>';
       }
       var usage = accountStatusTagsHtml(account);
@@ -17279,7 +17368,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (credits === null) return '<div class="wbs-credit-block"><div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-na">-</span></div>' + usage + '</div></div>';
       return '<div class="wbs-credit-block">' +
         '<div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-total">' + CREDIT_ICON + '<b>' + fmtCredits(credits) + '</b></span></div>' + usage + '</div>' +
-        creditBarHtml(credits, segments) +
+        creditBarHtml(credits, segments) + expiryHtml +
         '</div>';
     }
 
@@ -17336,7 +17425,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var byUid = new Map();
       (incoming || []).forEach(function (account) {
         account = Object.assign({}, account);
-        if (isIdentityExpired(account) || account.creditExpired === true) {
+        if ((typeof account.creditStale !== 'boolean' && isIdentityExpired(account)) || account.creditExpired === true) {
           account.credits = null;
           account.creditSegments = [];
           account.creditUnlimited = false;
@@ -17348,9 +17437,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       previous.forEach(function (cached) {
         var account = byUid.get(cached.uid);
         if (!account) return; // 删除的账号不能被缓存复活。
-        var identityExpired = isIdentityExpired(account);
+        var identityExpired = typeof account.creditStale !== 'boolean' && isIdentityExpired(account);
         var creditExpired = account.creditExpired === true;
-        ['credits', 'creditSegments', 'creditUnlimited', 'dailyProgress', 'growthTodayActive'].forEach(function (key) {
+        ['credits', 'creditSegments', 'creditUnlimited', 'creditDetailsStale', 'creditStale', 'creditFetchedAt', 'dailyProgress', 'growthTodayActive'].forEach(function (key) {
           if (account[key] === undefined && cached[key] !== undefined) account[key] = cached[key];
         });
         // An expired identity must never inherit a previous balance. The
@@ -17410,7 +17499,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function dailyRingsHtml(account) {
-      if (!CAPS.growthDaily || WBS_PROFILE_IS_AI) return '';
+      if (!CAPS.growthDaily || WBS_PROFILE_IS_AI || account && account.growthEligible === false) return '';
       var progress = account && account.dailyProgress;
       var label = dailyProgressLabel(progress);
       return '<button type="button" class="wbs-daily-rings' + (isGrowthActiveToday(account) ? ' is-login-today' : '') + '" tabindex="0" aria-label="' + escAttr(label) + '" aria-controls="wbs-status-popover" aria-expanded="false" data-uid="' + escAttr(account.uid) + '">' +
@@ -17542,7 +17631,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var spinner = refreshing ? '<i class="wbs-daily-refresh-spinner" aria-hidden="true"></i>' : '';
       var head = '<div class="wbs-daily-popover-head"><strong>成长计划</strong><span class="wbs-daily-popover-head-actions"><span class="wbs-daily-refresh-time">' + spinner + (time ? '刷新于 ' : '') + refreshedAt + '</span><button type="button" class="wbs-daily-popover-close" data-wbs-daily-close title="关闭成长计划" aria-label="关闭成长计划"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 3l10 10M13 3 3 13"/></svg></button></span></div>';
       if (!progress) return head + '<div class="wbs-daily-popover-empty">正在刷新成长计划与 Buddy 旅行状态…</div>';
-      if (progress.status !== 'ready') return head + '<div class="wbs-daily-popover-empty">刷新失败，移开后再次悬浮即可重试</div>';
+      if (progress.status !== 'ready') return head + '<div class="wbs-daily-popover-empty">' +
+        (account && account.growthEligible === true ? '个人版网页登录失效时，请在自动化页重新绑定' : '刷新失败，移开后再次悬浮即可重试') + '</div>';
       var growth = progress.growth || {};
       var cat = progress.cat || {};
       var actions = progress.actions || {};
@@ -17722,7 +17812,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function fetchDailyProgressForAccounts(force) {
       if (!alive || !state.open || !CAPS.accounts || !CAPS.growthDaily || WBS_PROFILE_IS_AI || !state.accounts.length) return;
       var runId = ++state.dailyProgressRunId;
-      var uids = state.accounts.map(function (account) { return account.uid; });
+      var uids = state.accounts.filter(function (account) { return account.growthEligible !== false; }).map(function (account) { return account.uid; });
+      if (!uids.length) return;
       return api('/api/growth/daily-progress', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -18298,7 +18389,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           '<div class="wbs-row1"><div class="wbs-name-group"><button type="button" class="wbs-account-name" data-uid="' + escAttr(a.uid) + '" aria-label="查看或编辑账号备注" aria-haspopup="dialog" aria-controls="wbs-account-note-popover" aria-expanded="false"><span class="wbs-name">' + esc(nameVal) + '</span><span class="wbs-account-name-edit" aria-hidden="true">' + MODEL_EDIT_SVG + '</span></button>' + badge + dailyRingsHtml(a) + checkinBadge + modelRateLimitBadge + invalidAuthBadge + '</div>' + ops + '</div>' +
           '<div class="wbs-meta wbs-secondary-row">' +
           '<div class="wbs-mi wbs-phone-cell' + (isUinMode ? ' wbs-uin-cell' : '') + '"><span class="wbs-lbl">' + idLbl + '</span><span class="wbs-val">' + esc(idVal) + '</span></div>' +
-          '<div class="wbs-mi wbs-token-cell"><span class="wbs-lbl">有效期至</span><span class="wbs-val' + (ts.warn ? ' wbs-warn' : '') + '">' + esc(ts.label) + '</span></div>' +
+          '<div class="wbs-mi wbs-token-cell"><span class="wbs-lbl">登录有效期至</span><span class="wbs-val' + (ts.warn ? ' wbs-warn' : '') + '">' + esc(ts.label) + '</span></div>' +
           '</div>' +
           '<div class="wbs-credit-cell">' + creditBlockHtml(credits, a.creditSegments, a) + '</div>' +
           '</div>';
@@ -18491,16 +18582,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (!alive || requestId !== state.accountRefreshId) return;
           render(data);
           refreshPersonaNotice();
-          // WorkBuddy can complete today's check-in outside WorkDaddy. Ask the
-          // idempotent official endpoint for the current account only, then
-          // patch that card in place. An enabled check-in task owns the ordered
-          // queue; do not let this current-account request jump ahead of it.
+          // Reconcile the current account after an official check-in.
+          // The WorkBuddy route is read-only; the enabled task owns the click.
           if (!WBS_PROFILE_IS_AI && CAPS.checkin !== false && !data.checkinAutomationEnabled && data.current && data.current.uid) {
             api('/api/accounts/checkin-sync', {
               method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
             }).then(function (sync) {
               if (!alive || requestId !== state.accountRefreshId || !sync || !sync.result) return;
               var result = sync.result;
+              if (PROFILE_ID === 'workbuddy-cn' && !result.ok) return;
               var current = state.accounts.filter(function (account) { return String(account.uid) === String(result.uid || data.current.uid); })[0];
               if (!current) return;
               current.checkin = { ok: !!result.ok, inactive: !!result.inactive, code: result.code, message: result.message };
@@ -18531,6 +18621,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var total = accountsPane.querySelector('#wbs-acct-total');
       if (!count || !total) return;
       count.textContent = String(state.accounts.length);
+      if (state.accounts.some(function (a) { return typeof a.creditStale === 'boolean'; })) {
+        var currentBalances = state.accounts.filter(function (a) {
+          return a.creditStale === false && !a.creditExpired && typeof a.credits === 'number' && isFinite(a.credits);
+        });
+        var verifiedTotal = currentBalances.reduce(function (sum, a) { return sum + a.credits; }, 0);
+        total.textContent = currentBalances.length ? fmtCredits(verifiedTotal) + (currentBalances.length < state.accounts.length ? ' · 仅统计已更新账号' : '') : '余额暂不可用';
+        return;
+      }
       if (!state.accounts.length) {
         state.creditSummaryValue = 0;
         total.textContent = fmtCredits(0);
@@ -18783,7 +18881,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var runId = ++state.activityRunId;
       // 快速重开时先让上一批在途请求结束，跨批次也最多两个并发。
       if (activityBatchPromise) { activityBatchPending = true; return; }
-      var accounts = state.accounts.slice();
+      var accounts = state.accounts.filter(function (account) { return account.growthEligible !== false; });
       var next = 0;
       var retryAt = 0;
       function worker() {
@@ -18844,6 +18942,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // Clear yesterday's fill even if the next backend request is still pending.
       updateDailyProgressCells();
       if (!activityBatchPromise) fetchActivityForAccounts();
+      if (state.creditRemaining === 0 && state.accounts.some(function (a) { return typeof a.creditStale === 'boolean'; })) {
+        fetchCreditsForAccounts();
+      }
     }, 60000);
 
     function requestCredit(uid) {
@@ -18887,7 +18988,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!uid || !alive || !account) return Promise.resolve();
       var generation = (state.creditRefreshGeneration[uid] || 0) + 1;
       state.creditRefreshGeneration[uid] = generation;
-      if (isIdentityExpired(account) || account.creditExpired) {
+      if (typeof account.creditStale !== 'boolean' && (isIdentityExpired(account) || account.creditExpired)) {
         account.credits = null;
         account.creditSegments = [];
         account.creditUnlimited = false;
@@ -18904,14 +19005,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         account.credits = typeof result.credits === 'number' && isFinite(result.credits) ? result.credits : null;
         account.creditSegments = Array.isArray(result.segments) ? result.segments : [];
         account.creditUnlimited = !!result.unlimited;
+        account.creditDetailsStale = !!result.creditDetailsStale;
         account.creditExpired = false;
+        if (result.creditFetchedAt) { account.creditStale = false; account.creditFetchedAt = result.creditFetchedAt; }
         if (Object.prototype.hasOwnProperty.call(result, 'todayUsage')) account.todayUsage = result.todayUsage;
         updateCreditCell(uid, account.credits, account.creditSegments);
         updateCreditSummaryFromAccounts();
       }).catch(function (error) {
         if (!alive || generation !== state.creditRefreshGeneration[uid]) return;
         var account = state.accounts.find(function (item) { return item.uid === uid; });
-        if (!account || !(error && error.payload && error.payload.expired)) return;
+        if (!account) return;
+        if ((typeof account.creditStale === 'boolean' && !(error && error.payload && error.payload.expired)) || error && error.payload && error.payload.stale) {
+          account.creditStale = true;
+          updateCreditCell(uid, account.credits, account.creditSegments);
+          updateCreditSummaryFromAccounts();
+          return;
+        }
+        if (!(error && error.payload && error.payload.expired)) return;
         state.creditRefreshGeneration[uid] = generation + 1;
         account.credits = null;
         account.creditSegments = [];
@@ -18943,7 +19053,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       function queryAccount(a) {
         if (runId !== state.creditRunId || !state.open) return;
         var generation = state.creditRefreshGeneration[a.uid] || 0;
-        if (isIdentityExpired(a) || a.creditExpired) {
+        if (typeof a.creditStale !== 'boolean' && (isIdentityExpired(a) || a.creditExpired)) {
           for (var i = 0; i < state.accounts.length; i++) {
             if (state.accounts[i].uid === a.uid) {
               state.accounts[i].credits = null;
@@ -18971,7 +19081,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                 state.accounts[i].credits = credits;
                 state.accounts[i].creditSegments = segments;
                 state.accounts[i].creditUnlimited = unlimited;
+                state.accounts[i].creditDetailsStale = !!(r && r.creditDetailsStale);
                 state.accounts[i].creditExpired = false;
+                if (r && r.creditFetchedAt) {
+                  state.accounts[i].creditStale = false;
+                  state.accounts[i].creditFetchedAt = r.creditFetchedAt;
+                }
                 if (hasTodayUsage) state.accounts[i].todayUsage = r.todayUsage;
                 break;
               }
@@ -18985,6 +19100,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             var accountExpired = !!(e && e.payload && e.payload.expired);
             for (var i = 0; i < state.accounts.length; i++) {
               if (state.accounts[i].uid === a.uid) {
+                if (!accountExpired && (typeof state.accounts[i].creditStale === 'boolean' || e && e.payload && e.payload.stale)) {
+                  state.accounts[i].creditStale = true;
+                  updateCreditCell(a.uid, state.accounts[i].credits, state.accounts[i].creditSegments);
+                  return;
+                }
                 if (!accountExpired && state.accounts[i].credits !== undefined) return;
                 state.accounts[i].credits = null;
                 state.accounts[i].creditSegments = [];
@@ -19436,9 +19556,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) :is(.wbs-root[data-wbs-profile="codebuddy-cn"],.wbs-root[data-wbs-profile="codebuddy-intl"]){color-scheme:dark;--wb-bg-primary:#0a0a0c;--wb-bg-secondary:#131316;--wb-bg-tertiary:#1b1b20;--wb-bg-popover:#131316;--wb-bg-input:#131316;--wb-bg-hover:color-mix(in srgb,#ffffff 7%,transparent);--wb-bg-active:color-mix(in srgb,#ffffff 10%,transparent);--wb-border-subtle:#202025;--wb-border-default:color-mix(in srgb,#ffffff 13%,transparent);--wb-border-hover:color-mix(in srgb,#ffffff 22%,transparent);--wb-border-strong:#2c2c33;--wb-color-text-primary:#e6e6e9;--wb-color-text-secondary:rgba(230,230,233,.72);--wb-color-text-tertiary:rgba(230,230,233,.55);--wb-icon-secondary:rgba(230,230,233,.72);--wb-icon-tertiary:rgba(230,230,233,.55);--wb-button-primary-bg:rgba(255,255,255,.92);--wb-button-primary-fg:#0a0a0c;--wb-button-primary-bg-hover:rgba(255,255,255,.8);--wb-button-primary-bg-disabled:rgba(230,230,233,.18);--wb-button-primary-fg-disabled:rgba(230,230,233,.42)}',
     // 英文文案更长：英文面板额外加宽，配合 label 自适应避免挤压
     'html[data-wbs-language="en"] .wbs-panel{width:880px}',
-    // EN 下固定宽度 label 容易溢出：phone/credit/token 列的 label 释放为自适应宽度
+    // EN 下固定宽度 label 容易溢出：phone/credit 列的 label 释放为自适应宽度
     'html[data-wbs-language="en"] .wbs-phone-cell .wbs-lbl,html[data-wbs-language="en"] .wbs-credit-left .wbs-lbl{width:auto;max-width:84px}',
-    'html[data-wbs-language="en"] .wbs-token-cell .wbs-lbl{width:auto;max-width:96px}',
     // 语言切换 Segmented：复用主题/会话页的分段外观（theme-seg 容器 + sess-seg-btn 按钮）
     '.wbs-language-card .wbs-settings-row{justify-content:space-between}',
     '.wbs-language-card .wbs-pcard-title{margin-bottom:0}',
@@ -19502,16 +19621,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) .wbs-status-popover[data-wbs-profile^="codebuddy-"]{color-scheme:dark;--wb-bg-primary:#0a0a0c;--wb-bg-secondary:#131316;--wb-bg-tertiary:#1b1b20;--wb-bg-popover:#131316;--wb-bg-input:#131316;--wb-bg-hover:color-mix(in srgb,#ffffff 7%,transparent);--wb-bg-active:color-mix(in srgb,#ffffff 10%,transparent);--wb-border-subtle:#202025;--wb-border-default:color-mix(in srgb,#ffffff 13%,transparent);--wb-border-hover:color-mix(in srgb,#ffffff 22%,transparent);--wb-border-strong:#2c2c33;--wb-color-text-primary:#e6e6e9;--wb-color-text-secondary:rgba(230,230,233,.72);--wb-color-text-tertiary:rgba(230,230,233,.55);--wb-icon-secondary:rgba(230,230,233,.72);--wb-icon-tertiary:rgba(230,230,233,.55);--wb-button-primary-bg:rgba(255,255,255,.92);--wb-button-primary-fg:#0a0a0c;--wb-button-primary-bg-hover:rgba(255,255,255,.8);--wb-button-primary-bg-disabled:rgba(230,230,233,.18);--wb-button-primary-fg-disabled:rgba(230,230,233,.42)}',
     '@media (prefers-reduced-motion:reduce){.wbs-daily-rings,.wbs-daily-liquid,.wbs-growth-task-action{transition:none!important}.wbs-daily-cat-mark{animation:none!important}.wbs-daily-refresh-spinner,.wbs-growth-task-action-spinner{animation-duration:1.8s}}',
     '.wbs-meta{display:flex;flex-direction:column;gap:2px}',
-    '.wbs-secondary-row{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}',
+    '.wbs-secondary-row{flex-flow:row wrap;align-items:baseline;column-gap:12px;row-gap:4px;margin-bottom:8px}',
     '.wbs-mi{display:flex;align-items:center;gap:6px;font-size:12px;line-height:1.4}',
-    '.wbs-phone-cell,.wbs-token-cell{flex:1;min-width:0}',
-    '.wbs-phone-cell{gap:4px}',
+    '.wbs-phone-cell{flex:1 1 112px;min-width:0;gap:4px}',
     // UIN 模式（国际版无手机号时用 UIN 替代）：标签与数字之间保留正常间距
     '.wbs-phone-cell.wbs-uin-cell{gap:4px}',
-    '.wbs-token-cell{justify-content:flex-end}',
+    '.wbs-token-cell{flex:0 1 auto;min-width:0;max-width:100%;margin-inline-start:auto;justify-content:flex-end;flex-wrap:wrap;column-gap:8px;row-gap:2px;text-align:end}',
     '.wbs-phone-cell .wbs-lbl,.wbs-credit-left .wbs-lbl{width:28px}',
-    '.wbs-token-cell .wbs-lbl{width:48px}',
-    '.wbs-phone-cell .wbs-val,.wbs-token-cell .wbs-val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-token-cell .wbs-lbl{width:auto}',
+    '.wbs-phone-cell .wbs-val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-token-cell .wbs-val{min-width:0;max-width:100%;word-break:normal;overflow-wrap:anywhere}',
     '.wbs-lbl{color:var(--wb-icon-tertiary,#999);flex-shrink:0;width:60px;white-space:nowrap}',
     '.wbs-val{color:var(--wb-color-text-primary,#1f1f1f);font-variant-numeric:tabular-nums;word-break:break-all}',
     '.wbs-warn{color:#f53f3f;font-weight:600}',

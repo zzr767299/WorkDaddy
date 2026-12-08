@@ -55,6 +55,21 @@ test('metadata refresh retains cached credits, sorted order and the actual butto
   assert.equal(h.cards()[0], before[0]);
 });
 
+test('an expired desktop backup does not hide or block linked web balance and package expiry', async () => {
+  const h = harness();
+  h.ctx.render({ accounts: [{ ...account('personal', 200), creditStale: true, identityExpired: true }] });
+  assert.equal(h.ctx.state.accounts[0].credits, 10);
+  h.ctx.fetchCreditsForAccounts();
+  await tick();
+  const request = h.requests.find(r => r.route === '/api/credits');
+  assert.ok(request);
+  request.resolve({ credits: 8, creditFetchedAt: 300, segments: [{ remaining: 8, expiresAt: 400 }] });
+  await tick();
+  assert.equal(h.ctx.state.accounts[0].credits, 8);
+  assert.equal(h.ctx.state.accounts[0].creditSegments[0].expiresAt, 400);
+  assert.equal(h.ctx.state.accounts[0].creditStale, false);
+});
+
 test('cached first render fixes the visible order and delegates current-account check-in to the ordered automation', async () => {
   const h = harness();
   h.ctx.refresh();

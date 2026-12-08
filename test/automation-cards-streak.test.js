@@ -78,15 +78,19 @@ test('task cards render triggers separately, show start only for manual tasks, a
     {id:'imported-checkin',name:'循环账号静默签到',enabled:true,manualRunnable:false,trigger:{types:['clientLoaded','panelOpened']}},
     {id:'event',name:'<img onerror=x>',description:'<script>bad</script>',enabled:true,manualRunnable:false,trigger:{types:['clientLoaded','panelOpened']},schedule:{type:'interval',minutes:60}},
     {id:'active',name:'Active',enabled:true,manualRunnable:false,trigger:{type:'pageReady'}},
+    {id:'daily-growth-and-buddy',name:'派猫猫旅行',enabled:true,rewardsRunnable:true,trigger:{type:'clientLoaded'}},
   ],runs:[{id:'run-active',taskId:'active',status:'running'}],selected:{},stopping:{}},
   automationPane:{querySelector:s=>s==='#wbs-auto-list'?list:null},
   document:{createElement:()=>({setAttribute(){}})},
   esc:s=>String(s).replaceAll('<','&lt;').replaceAll('>','&gt;'),escAttr:s=>String(s).replaceAll('<','&lt;').replaceAll('"','&quot;'),
   applyI18n(){},AUTO_STOPPING_SVG:'',AUTO_STOP_SVG:'',MODEL_ENABLE_SVG:'',AUTO_LOG_SVG:'',MODEL_EDIT_SVG:'',MODEL_COPY_SVG:'',TRASH_SVG:''};
   ctx.WBS_I18N_EN = {};
+  ctx.PROFILE_ID = 'workbuddy-cn';
   vm.createContext(ctx);
   vm.runInContext(ui.slice(ui.indexOf('  function wbsIsBuiltinAutomation('), ui.indexOf('  // ===== 全局错误钩子')), ctx);
   vm.runInContext(ui.slice(start,end),ctx);ctx.render();
+  assert.match(rows[4], /data-auto-run="daily-growth-and-buddy"/);
+  assert.match(rows[4], /data-auto-enabled="daily-growth-and-buddy"/);
   assert.match(rows[0],/data-auto-run="manual"/);
   assert.doesNotMatch(rows[0],/wbs-auto-builtin-badge/);
   assert.doesNotMatch(rows[1],/wbs-auto-builtin-badge/);

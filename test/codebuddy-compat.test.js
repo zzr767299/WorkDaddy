@@ -187,7 +187,7 @@ test('CN retains real growth and streak controls and panel identity is separate 
 test('CN streak refresh uses the same capability as the account growth panel', async () => {
   const start=daemon.indexOf("  if (req.method === 'POST' && p === '/api/growth/streak')");
   const end=daemon.indexOf('  // 查询指定账号今日是否活跃',start);
-  const handle=new Function('req','p','res','readBody','PROFILE','fs','accountBackupFile','growthStreakCache','json',daemon.slice(start,end));
-  const result=await handle({method:'POST'},'/api/growth/streak',{},async()=>({uid:'fixture'}),PROFILES['codebuddy-cn'],{existsSync:()=>true},()=>'/fixture',{get:async()=>({days:2})},(_,status,body)=>({status,body}));
+  const handle=new Function('req','p','res','readBody','PROFILE','fs','accountBackupFile','growthStreakCache','json','clientRewards',daemon.slice(start,end));
+  const result=await handle({method:'POST'},'/api/growth/streak',{},async()=>({uid:'fixture'}),PROFILES['codebuddy-cn'],{existsSync:()=>true},()=>'/fixture',{get:async()=>({days:2})},(_,status,body)=>({status,body}),null);
   assert.equal(result.status,200);assert.equal(result.body.activityStreak.days,2);
 });

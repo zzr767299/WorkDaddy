@@ -45,7 +45,8 @@ const CAPABILITIES = [
   { id: 'log.write', zh: '写入运行日志', en: 'Write run log', descriptionZh: '将固定 message 中的 {参数名} 替换为 params 标量值后写入运行日志。参数可引用模板；拒绝凭据字段，对手机号和令牌格式脱敏。不弹出通知。', descriptionEn: 'Write a run log using {name} placeholders and scalar params. Templates are supported; credential paths are rejected and phone/token patterns are redacted. No notification.', example: { op: 'log.write', message: '账号 {account}：{state}', params: { account: '{{account.uid}}', state: '{{vars.catStatus.json.data.state}}' } } },
   { id: 'account.forEach', zh: '循环账号', en: 'Iterate accounts', descriptionZh: '对全部或指定账号依次执行步骤；switch:true 会真实切换登录账号，等待会话同步成功后再执行步骤，并在循环结束后安全恢复原账号；V3 支持 prepare 只读准备与 condition 切换前筛选。', descriptionEn: 'Run steps for all or selected accounts; switch:true physically switches the logged-in account, waits for successful session sync before executing steps, and safely restores the original account. V3 supports read-only prepare steps and a condition evaluated before switching.', example: { op: 'account.forEach', accounts: 'all', switch: true, steps: [] } },
   { id: 'account.status', zh: '查询账号状态', en: 'Read account status', descriptionZh: '查询今日签到、今日活跃和积分等只读状态。', descriptionEn: 'Read check-in, activity, and credit status.', example: { op: 'account.status', fields: ['checkin.today', 'activity.today'] } },
-  { id: 'account.checkin', zh: '账号静默签到', en: 'Check in as account', descriptionZh: '使用循环账号的 token 签到，不切换客户端。当天已确认签到时跳过所有请求；返回 ok、skipped、code 等状态。', descriptionEn: 'Check in using the context account token without switching accounts. Confirmed daily records skip all requests. Returns ok, skipped and code.', example: { op: 'account.checkin', saveAs: 'checkin' } },
+  { id: 'account.checkin', zh: '账号签到', en: 'Check in as account', descriptionZh: 'Windows 版 WorkBuddy 使用已绑定的网页登录会话签到。返回 ok、skipped、code 等状态。', descriptionEn: 'WorkBuddy on Windows checks in using a linked web session. Returns ok, skipped and code.', example: { op: 'account.checkin', saveAs: 'checkin' } },
+  { id: 'account.buddyTravel', zh: '派猫猫旅行', en: 'Send Buddy traveling', descriptionZh: '使用已绑定的 WorkBuddy 网页会话派猫猫并领取旅行礼物。', descriptionEn: 'Send Buddy traveling and claim gifts with a linked WorkBuddy web session.', example: { op: 'account.buddyTravel', saveAs: 'travel' } },
   { id: 'http.request', zh: 'HTTP 请求', en: 'HTTP request', descriptionZh: '调用 HTTP/HTTPS 接口并保存响应。', descriptionEn: 'Call an HTTP/HTTPS endpoint and retain its response.', example: { op: 'http.request', method: 'GET', url: 'https://example.com/api', saveAs: 'response' } },
   { id: 'http.requestAsAccount', zh: '使用账号请求', en: 'HTTP request as account', descriptionZh: '使用当前循环账号的登录态请求，任务中不会出现 Token。', descriptionEn: 'Call an endpoint with the current account session without exposing a token in the task.', example: { op: 'http.requestAsAccount', method: 'GET', url: 'https://example.com/api' } },
   { id: 'dom.find', zh: '查找页面元素', en: 'Find DOM element', descriptionZh: '使用 CSS、XPath 或文字查找页面元素。', descriptionEn: 'Find an element using CSS, XPath, or text.', example: { op: 'dom.find', locator: { kind: 'xpath', value: "//button[contains(., '领取')]" }, saveAs: 'element' } },
@@ -289,7 +290,12 @@ function builtinContentHash(task) {
 }
 
 function installBuiltinTask(dataDir, file, profile) {
-  const preset = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let preset = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (profile?.id === 'workbuddy-cn') {
+    const clientBrowser = process.platform === 'win32';
+    if (preset.id === 'daily-account-checkin') preset = require('./workbuddy-official-checkin.js').workBuddyCheckinPreset(preset, clientBrowser);
+    if (clientBrowser && preset.id === 'daily-growth-and-buddy') preset = require('./workbuddy-official-checkin.js').workBuddyRewardsPreset(preset, true);
+  }
   // Reuse the shipped task while keeping authenticated requests on the
   // selected client's official origin. Imported/user-edited tasks are untouched.
   if (profile && profile.kind === 'codebuddy') {
@@ -580,7 +586,7 @@ function capabilityText(language = 'zh') {
     '约束：最多 200 个任务；每组最多 200 个步骤；最多嵌套 12 层；单次重复最多 100 次；重试最多 10 次；单次等待最多 300 秒。任务中不要保存 Token、Cookie 或密码。',
     '触发器：manual 仅手动运行；pageReady 在首次打开、导航完成或账号切换后的页面刷新完成后运行。pageReady 默认同一次页面导航只触发一次；pageLoaded 同样覆盖页面加载（包括切换刷新）；accountSwitched 仅账号切换；clientLoaded 仅 daemon 连接已加载客户端时触发（兼容名，不建议新任务使用）。组合事件同一导航只执行一次。',
     '组合触发：trigger.types:["clientLoaded","panelOpened"] 可多选，存在时替代 trigger.type；空数组仅手动。schedule:{type:"interval",minutes:60} 每小时触发（1–10080 分钟）；也支持 {type:"daily",time:"09:00"}、{type:"weekly",days:[1,2,3,4,5],time:"09:00"}（0=周日）、{type:"monthly",day:15,time:"09:00"}、{type:"once",at:"2026-12-01T09:00"}。均为电脑本地时区，每月不存在的日期跳过，指定时间任务不会重复，可与事件组合；enabled:false 停止所有自动触发。自动任务不提供立即运行；需要测试时在编辑器清空自动触发条件并关闭定时，再手动运行。运行中的同一任务不会重入，错过的定时不会补跑。POST /api/automations/events {type:"panelOpened"} 在面板从关闭变为打开时调用，需标准本地 API 认证。',
-    '签到：account.checkin 使用循环账号的 token，先检查本地今日已验证记录，成功则跳过（包括 token 刷新）；失败返回 ok:false，单账号异常可用 logic.catch 捕获。无需 switch:true。',
+    '签到：account.checkin 跳过今日已有确认记录的签到。WorkBuddy 国内版仅为前台已登录账号操作官方签到卡；未确认时返回 ok:false，请用 logic.assert 检查结果。',
     '通用步骤字段：op 必填；saveAs 可把该步骤返回值保存到 {{vars.<name>}}；每个步骤的返回值也会覆盖 {{step.*}}。嵌套步骤仍按顺序执行。',
     '模板变量：V2 提供 {{runtime.time.iso}}、{{runtime.time.epochMs}}、{{runtime.time.localDate}}、{{runtime.run.id}}、{{runtime.trigger.type}}；并兼容 {{now}}、{{event.type}}、{{account.uid}}、{{vars.name}}、{{response.json}}、{{step.*}}。对象与数组递归展开模板；完整字符串模板保留原始数值/对象/数组类型，混合文本模板会转成字符串。',
     '条件运算符：equals、notEquals、contains、matches、truthy、falsy、gt、gte、lt、lte。matches 的 right 是正则表达式字符串。',
@@ -605,7 +611,7 @@ function capabilityText(language = 'zh') {
     'Task fields: schemaVersion 1, 2 and 3 are supported; new tasks use 3. id is unique; name is required; description may be empty; enabled controls lifecycle triggers; V2 concurrency.policy supports skip; variables contains initial values; steps is the main sequence; onSuccess/onFailure run after success/failure.',
     'Limits: 200 tasks; 200 steps per group; nesting depth 12; 100 repeat iterations; 10 retry attempts; 300 seconds per wait. Never store tokens, cookies, or passwords in a task.',
     'Triggers: manual only runs on demand; pageReady runs after initial load, navigation, or the page refresh following an account switch. pageReady runs once per navigation by default; pageLoaded includes all page loads; accountSwitched only matches switches; clientLoaded is a legacy connection-only trigger. Combined events run once per navigation.',
-    'Combined triggers: trigger.types:["clientLoaded","panelOpened"] overrides trigger.type. Empty types means manual only. schedule:{type:"interval",minutes:60} adds an interval of 1–10080 minutes. Also supported: {type:"daily",time:"09:00"}, {type:"weekly",days:[1,2,3,4,5],time:"09:00"} (0=Sunday), {type:"monthly",day:15,time:"09:00"}, {type:"once",at:"2026-12-01T09:00"}. All use local computer time; nonexistent month dates and missed slots are skipped, and calendar slots are not repeated after restart. Only tasks without automatic triggers or a schedule can run manually. Disabled tasks do not auto-run; running tasks skip overlapping triggers. POST /api/automations/events {type:"panelOpened"} requires local API authentication. account.checkin uses the context account token and skips all requests for a confirmed daily check-in; use logic.catch to handle individual account errors.',
+    'Combined triggers: trigger.types:["clientLoaded","panelOpened"] overrides trigger.type. Empty types means manual only. schedule:{type:"interval",minutes:60} adds an interval of 1–10080 minutes. Also supported: {type:"daily",time:"09:00"}, {type:"weekly",days:[1,2,3,4,5],time:"09:00"} (0=Sunday), {type:"monthly",day:15,time:"09:00"}, {type:"once",at:"2026-12-01T09:00"}. All use local computer time; nonexistent month dates and missed slots are skipped, and calendar slots are not repeated after restart. Only tasks without automatic triggers or a schedule can run manually. Disabled tasks do not auto-run; running tasks skip overlapping triggers. POST /api/automations/events {type:"panelOpened"} requires local API authentication. On WorkBuddy CN, account.checkin only uses the official check-in card for the foreground signed-in account. Use logic.assert to verify that the result was confirmed.',
     'Common step fields: op is required; saveAs stores the returned value at {{vars.<name>}}; each result also replaces {{step.*}}. Nested steps execute sequentially.',
     'Template values: V2 provides {{runtime.time.iso}}, {{runtime.time.epochMs}}, {{runtime.time.localDate}}, {{runtime.run.id}}, and {{runtime.trigger.type}}; {{now}}, {{event.type}}, {{account.uid}}, {{vars.name}}, {{response.json}}, and {{step.*}} remain compatible. Objects and arrays recursively resolve templates.',
     'Condition operators: equals, notEquals, contains, matches, truthy, falsy, gt, gte, lt, lte. matches treats right as a regular-expression string.',
@@ -981,6 +987,11 @@ async function executeTask(taskInput, options = {}) {
       const result = await options.accountCheckin(account);
       if (step.saveAs) ctx.vars[String(step.saveAs)] = result;
       return result;
+    }
+    if (op === 'account.buddyTravel') {
+      if (typeof options.accountBuddyTravel !== 'function') throw new Error('当前客户端不支持网页登录旅行');
+      const account = ctx.account || (typeof options.currentAccount === 'function' ? await options.currentAccount() : null);
+      return options.accountBuddyTravel(account);
     }
     if (op === 'account.status') {
       if (typeof options.accountStatus !== 'function') throw new Error('账号状态能力不可用');

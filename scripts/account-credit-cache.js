@@ -8,6 +8,8 @@ function projection(result) {
   const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
   return {
     credits: number(result.credits),
+    creditFetchedAt: number(result.creditFetchedAt),
+    creditDetailsStale: result.creditDetailsStale === true,
     creditUnlimited: result.unlimited === true,
     creditSegments: (Array.isArray(result.segments) ? result.segments : []).filter(segment => segment && number(segment.remaining) !== null).map(segment => ({
       remaining: number(segment.remaining), total: number(segment.total), expiresAt: number(segment.expiresAt),
@@ -29,13 +31,14 @@ function createAccountCreditCache(dataDir) {
   try {
     for (const [uid, value] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')))) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid) || !value || typeof value !== 'object') continue;
-      entries.set(uid, projection({ credits: value.credits, unlimited: value.creditUnlimited, segments: value.creditSegments }));
+      entries.set(uid, projection({ credits: value.credits, creditFetchedAt: value.creditFetchedAt, creditDetailsStale: value.creditDetailsStale,
+        unlimited: value.creditUnlimited, segments: value.creditSegments }));
     }
   } catch (_) { /* A missing or corrupt optional cache is safe to discard. */ }
   function get(uid) { return entries.has(uid) ? structuredClone(entries.get(uid)) : {}; }
   function set(uid, result) {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return;
-    entries.set(uid, projection(result));
+    entries.set(uid, projection({ ...result, creditFetchedAt: Date.now() }));
     fs.mkdirSync(dataDir, { recursive: true });
     replaceFileWithRetry(file, JSON.stringify(Object.fromEntries(entries)), 0o600);
   }

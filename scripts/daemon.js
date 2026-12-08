@@ -156,6 +156,9 @@ const { createCreditHistorySync, historyRange } = require('./credit-history-sync
 const { createCreditUsageStore } = require('./credit-usage-store.js');
 const { scanTokenStatsCached, tokenStatsCacheReady } = require('./token-stats.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
+const { readWorkBuddyCheckinReceipt, isOfficialWorkBuddyCheckinSource, workBuddyCheckinPanel, runWorkBuddyCheckin } = require('./workbuddy-official-checkin.js');
+const { createClientRewards, safeRewardError } = require('./workbuddy-rewards-browser.js');
+const { findWorkBuddyCreditRuntime, readDesktopOfficialCredit, normalizeOfficialCredit } = require('./workbuddy-credit-balance.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
   refreshAuthToken,
@@ -548,8 +551,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // #507: explicit cleanup of old Windows client temp files, only before a verified cold launch.
 // 1.2.81：在共享目标分支加入视频壁纸及失败重试、主题路径边界修复。
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
-const DAEMON_VERSION = '1.2.88';
-const DAEMON_BUILD_ID = 'release-1.2.88-sidebar-indexed-sessions';
+const DAEMON_VERSION = '1.2.94';
+const DAEMON_BUILD_ID = 'release-1.2.94-account-card-data';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -567,6 +570,12 @@ const HOST = '127.0.0.1';
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
 const IS_LINUX = process.platform === 'linux';
+const clientRewards = IS_WIN && PROFILE.id === 'workbuddy-cn' ? createClientRewards({
+  // Reuse the previously signed-in isolated Edge profile without copying it.
+  profiles: path.join(process.env.LOCALAPPDATA || os.homedir(), 'WorkDaddyOfficialRunner', 'profiles'),
+  listAccounts: () => listAccounts(DATA_DIR),
+}) : null;
+const CLIENT_REWARDS_TASK_IDS = new Set(['daily-account-checkin', 'daily-growth-and-buddy']);
 // Windows 安装目录（install.ps1 铺、launcher 用、更新替换目标），对应 macOS 的 /Applications/WorkDaddy.app
 const WORKDADDY_INSTALL_NAME = PROFILE.appName || (PROFILE.id === 'workbuddy-ai' ? 'WorkDaddy AI' : 'WorkDaddy');
 const sessionExportJobs = createSessionExportJobs({
@@ -2049,6 +2058,8 @@ let pendingReloadInjection = null; // 仅对 WorkDaddy 主动触发的页面重�
 let mainFrameNavigationSerial = 0;
 let suppressPageLoadInjectionForNavigation = 0;
 let cdpPageSessionId = '';
+let officialCheckinConnectedAt = 0;
+let officialCheckinReceipt = null;
 const automationEventKeys = new Set();
 let pendingAutomationAccountSwitch = null;
 // 自动主题恢复可能与用户刚关闭/开启接管开关并发。递增此序号使旧的
@@ -2344,6 +2355,8 @@ async function connectCdp() {
       // Target ids survive a transient WebSocket reconnect but change with a
       // restarted renderer, unlike the navigation serial missed while offline.
       cdpPageSessionId = String(target.id || target.webSocketDebuggerUrl || 'unknown');
+      officialCheckinConnectedAt = Date.now();
+      officialCheckinReceipt = null;
       log(`[cdp] 已连接 WorkBuddy (port=${cdp.port}, target=${cdp.targetUrl})`);
       // 打开感兴趣的能力域
       cdpSend('Page.enable').catch(() => {});
@@ -2457,6 +2470,7 @@ function onCdpEvent(method, params) {
       break;
     }
     case 'Runtime.consoleAPICalled': {
+      if (PROFILE.id === 'workbuddy-cn') observeWorkBuddyCheckin(params);
       if (!diagnosticsEnabled()) break;
       // 持久采集渲染进程 console（含注入脚本 breadcrumb/console.error），崩溃时也能留痕
       const type = params.type || 'log';
@@ -2520,6 +2534,7 @@ function onCdpEvent(method, params) {
       // 跨账号刷新会换掉主 frame id；必须在默认 execution context 创建前跟随新 id。
       if (!frame.parentId && frame.id) {
         mainFrameNavigationSerial++;
+        officialCheckinReceipt = null;
         if (pendingReloadInjection) {
           pendingReloadInjection.frameId = frame.id;
           pendingReloadInjection.navigationSerial = mainFrameNavigationSerial;
@@ -3612,11 +3627,21 @@ const CHECKIN_REQUEST_TIMEOUT_MS = 12000;
 // 声明式自动化任务：任务 JSON 只保存步骤，不保存账号 Token；运行时按账号上下文
 // 读取受管备份并把凭据限制在一次 HTTP 请求内。第三方代码执行不在此模块范围内。
 const growthStreakCache = createGrowthStreakCache(async (uid) => {
+  if (clientRewards) {
+    const r = await clientRewards.growth(uid);
+    if (!r.streak) throw new Error('连续登录暂不可用');
+    return r.streak;
+  }
   const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'))); // [wd-compat]
   const auth = raw && raw.auth || {};
   return fetchGrowthStreak(wdCompatAuthToken(auth), { apiHost: PROFILE.apiHost });
 });
 const dailyProgressCache = createDailyProgressCache(async (uid) => {
+  if (clientRewards) {
+    const r = await clientRewards.growth(uid);
+    if (!r.progress) throw new Error('成长计划暂不可用');
+    return r.progress;
+  }
   const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'))); // [wd-compat]
   const auth = raw && raw.auth || {};
   const token = wdCompatAuthToken(auth);
@@ -3773,8 +3798,13 @@ async function automationHttpRequest(request, account) {
   if (request.headers && typeof request.headers === 'object') Object.keys(request.headers).slice(0, 40).forEach((key) => { if (!/^(authorization|cookie|proxy-authorization)$/i.test(key)) headers[key] = String(request.headers[key]).slice(0, 2000); });
   if (account && account.uid) {
     assertAccountRequestUrl(url, PROFILE.apiHost);
-    const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(account.uid), 'utf8'))); const auth = raw && raw.auth && typeof raw.auth === 'object' ? raw.auth : {}; // [wd-compat]
-    const token = wdCompatAuthToken(auth); if (!token) throw new Error('账号凭据暂不可用'); headers.authorization = 'Bearer ' + token;
+    let raw;
+    try { raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(account.uid), 'utf8'))); }
+    catch (_) { throw new Error('该账号的登录备份不可用；请通过官方页面完成此操作'); }
+    const auth = raw && raw.auth && typeof raw.auth === 'object' ? raw.auth : {};
+    const token = wdCompatAuthToken(auth);
+    if (!token) throw new Error('无法读取该账号的备份登录凭证；请通过 WorkBuddy 已登录的官方页面完成此操作');
+    headers.authorization = 'Bearer ' + token;
   }
   if (request.isCancelled && request.isCancelled()) throw new Error('任务已停止');
   if (request.body && typeof request.body === 'object' && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
@@ -4253,10 +4283,30 @@ function startAutomationRun(task, event = null) {
     },
   }), !!(detail && detail.restore)), accountStatus: automationAccountStatus, accountCheckin: async (account) => {
     if (!account || !account.uid) throw new Error('没有可用账号');
-    const result = await claimDailyForUid(account.uid);
-    appendRunLog('account:checkin:' + (result.skipped ? 'skipped' : result.ok ? 'success' : 'failed'));
+    const result = clientRewards
+      ? await claimDailyForUid(account.uid, { isCancelled: () => isCancelled() || !cdp.connected })
+      : PROFILE.id === 'workbuddy-cn'
+      ? await withInput(() => claimDailyForUid(account.uid, { isCancelled }))
+      : await claimDailyForUid(account.uid);
+    appendRunLog('account:checkin:' + (result.skipped ? 'skipped' : result.ok ? 'success' : 'failed')
+      + (PROFILE.id === 'workbuddy-cn' && result.message ? '：' + result.message : ''));
     if (cdp.connected) cdpSend('Runtime.evaluate', { expression: "window.dispatchEvent(new CustomEvent('workdaddy:accounts-updated'))" }).catch(() => {});
     return result;
+  }, accountBuddyTravel: async (account) => {
+    if (!clientRewards || !account?.uid) throw new Error('当前客户端不支持网页登录旅行');
+    if (account.uid.startsWith('wdent_')) {
+      appendRunLog('account:travel:skipped：企业账号不参与个人版活动');
+      return { ok: true, skipped: true };
+    }
+    try {
+      const message = await clientRewards.travel(account.uid, () => isCancelled() || !cdp.connected);
+      appendRunLog('account:travel:success：' + message);
+      return { ok: true, message };
+    } catch (error) {
+      const message = safeRewardError(error);
+      appendRunLog('account:travel:failed：' + message);
+      return { ok: false, message };
+    }
   }, httpRequest: automationHttpRequest, domAction: (op, locator, detail) => ['dom.click','dom.type','dom.clear','dom.press'].includes(op) ? withInput(() => automationDomAction(op, locator, { ...detail, isCancelled })) : automationDomAction(op, locator, { ...detail, isCancelled }), sessionSendCurrent, sessionWaitReply, getState: runScopedState, setState: setRunState, isCancelled, notifyToast: async (level, message, detail) => { const result = await runNotifier.show(level, message, detail); appendRunLog('notify:toast:' + level); return result; }, notifySession: async () => { throw new Error('主账号会话通知尚未启用，请先验证 WorkBuddy 会话 API'); }, log: appendRunLog };
   // 等「收起面板」完成后才开始执行任务（executeTask 内部第一步就点新建任务/聚焦 composer，
   // 若面板还没收会抢焦点）。结束按 run.wasPanelOpen 恢复展开，若运行前本就收起则保持收起。
@@ -4570,18 +4620,51 @@ async function dailyCheckin(accessToken, account = {}) {
   return { ok: false, already: false, code: -1, message: lastErr || '未知错误', url: endpoints[0] || null };
 }
 
+async function inspectWorkBuddyCheckin(uid, click) {
+  if (!cdp.connected) return { state: 'not-ready' };
+  const expression = '(' + workBuddyCheckinPanel.toString() + ')(' + JSON.stringify(uid) + ',' + Boolean(click) + ')';
+  let timer;
+  try {
+    const result = await Promise.race([
+      cdpSend('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, 1),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('页面未响应')), 2500); }),
+    ]);
+    return result?.result?.value || { state: 'not-ready' };
+  } catch (_) {
+    // A timed-out click might already have reached the page. Do not retry it.
+    return { state: click ? 'clicked' : 'not-ready' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function observeWorkBuddyCheckin(params) {
+  const kind = readWorkBuddyCheckinReceipt(params.args?.[0]?.value);
+  if (!kind || !Number.isFinite(params.timestamp) || params.timestamp < officialCheckinConnectedAt) return;
+  if (!isOfficialWorkBuddyCheckinSource(cdp.targetUrl, params.stackTrace?.callFrames?.[0]?.url)) return;
+  const socket = cdp.ws, navigation = mainFrameNavigationSerial, date = todayStr();
+  // Only retain the result and its identity in memory. No credentials or
+  // console arguments are read, saved, or transmitted by this observer.
+  inspectWorkBuddyCheckin('', false).then(({ uid }) => {
+    if (!uid || cdp.ws !== socket || mainFrameNavigationSerial !== navigation || todayStr() !== date) return;
+    if (officialCheckinReceipt?.timestamp > params.timestamp) return;
+    officialCheckinReceipt = { uid, socket, navigation, date, kind, timestamp: params.timestamp };
+  });
+}
+
 /** 对单个账号签到（带每日缓存，幂等：今日已成功过则跳过） */
 const checkinClaims = new Map();
-function claimDailyForUid(uid) {
+function claimDailyForUid(uid, options = {}) {
   if (!PROFILE.capabilities.accounts || PROFILE.capabilities.checkin === false) throw new Error('当前客户端不支持账号签到');
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(uid || ''))) throw new Error('账号 ID 无效');
-  if (checkinClaims.has(uid)) return checkinClaims.get(uid);
-  const promise = performAccountCheckin(uid).finally(() => checkinClaims.delete(uid));
-  checkinClaims.set(uid, promise);
+  const key = PROFILE.id === 'workbuddy-cn' && options.readOnly ? 'read:' + uid : uid;
+  if (checkinClaims.has(key)) return checkinClaims.get(key);
+  const promise = performAccountCheckin(uid, options).finally(() => checkinClaims.delete(key));
+  checkinClaims.set(key, promise);
   return promise;
 }
 
-async function performAccountCheckin(uid) {
+async function performAccountCheckin(uid, options = {}) {
   const today = todayStr();
   let dbHit = null;
   try { dbHit = await CREDIT_USAGE_STORE.getDailyCheckin(uid, today); } catch (e) {
@@ -4604,15 +4687,45 @@ async function performAccountCheckin(uid) {
     }
     return migrated;
   }
-  const refreshed = await refreshAccountBackupToken(uid);
-  const accountRoot = refreshed.root;
-  const refreshError = refreshed.error || '';
-  if (!accountRoot) return { uid, ok: false, reason: refreshed.error || 'no-backup' };
-  const auth = accountRoot.auth && typeof accountRoot.auth === 'object' ? accountRoot.auth : {};
-  const tk = wdCompatAuthToken(auth);
-  if (!tk) return { uid, ok: false, reason: 'no-accessToken' };
-  const account = { uid, domain: auth.domain || '' };
-  const r = await dailyCheckin(tk, account);
+  let r, refreshError = '';
+  if (clientRewards && !options.readOnly) {
+    if (uid.startsWith('wdent_')) return { uid, ok: true, skipped: true, message: '企业账号不参与个人版活动' };
+    try {
+      const message = await clientRewards.checkIn(uid, options.isCancelled);
+      r = { ok: true, already: message === '已签到', code: 0, message };
+    } catch (error) {
+      return { uid, ok: false, message: safeRewardError(error) };
+    }
+  } else if (PROFILE.id === 'workbuddy-cn') {
+    const socket = cdp.ws, navigation = mainFrameNavigationSerial;
+    const samePage = () => cdp.ws === socket && mainFrameNavigationSerial === navigation && todayStr() === today;
+    const cancelled = () => options.isCancelled?.();
+    r = await runWorkBuddyCheckin({
+      readOnly: options.readOnly,
+      inspect: async click => {
+        if (cancelled()) throw new Error('任务已停止');
+        if (!samePage()) return 'other-account';
+        const result = await inspectWorkBuddyCheckin(uid, click);
+        if (cancelled()) throw new Error('任务已停止');
+        return samePage() ? result.state : 'other-account';
+      },
+      receipt: () => {
+        const receipt = officialCheckinReceipt;
+        return samePage() && receipt?.uid === uid && receipt.socket === socket
+          && receipt.navigation === navigation && receipt.date === today ? receipt.kind : null;
+      },
+    });
+    if (!r.ok) return { uid, ...r };
+  } else {
+    const refreshed = await refreshAccountBackupToken(uid);
+    const accountRoot = refreshed.root;
+    refreshError = refreshed.error || '';
+    if (!accountRoot) return { uid, ok: false, reason: refreshError || 'no-backup' };
+    const auth = accountRoot.auth && typeof accountRoot.auth === 'object' ? accountRoot.auth : {};
+    const tk = wdCompatAuthToken(auth);
+    if (!tk) return { uid, ok: false, reason: 'no-accessToken' };
+    r = await dailyCheckin(tk, { uid, domain: auth.domain || '' });
+  }
   const rec = { date: today, ok: !!r.ok, already: !!r.already, inactive: !!r.inactive, code: r.code, message: r.message, at: Date.now(), verified: !!r.ok };
   // Merge with the latest cache: different automation tasks may finish different accounts concurrently.
   saveCheckinCache(Object.assign(loadCheckinCache(), { [uid]: rec }));
@@ -10479,6 +10592,61 @@ async function fetchCredits(accessToken, account) {
   };
 }
 
+const officialCreditRequests = new Map();
+function refreshOfficialWorkBuddyCredit(uid) {
+  if (officialCreditRequests.has(uid)) return officialCreditRequests.get(uid);
+  const task = (async () => {
+    const navigation = mainFrameNavigationSerial, socket = cdp.ws;
+    let desktop = null;
+    if (cdp.connected && currentAccount()?.uid === uid) {
+      let timeout;
+      try {
+        const asset = findWorkBuddyCreditRuntime(cdp.targetUrl);
+        if (asset) {
+          const r = await Promise.race([
+            cdpSend('Runtime.evaluate', {
+              expression: '(' + readDesktopOfficialCredit.toString() + ')(' + JSON.stringify(asset) + ')',
+              awaitPromise: true, returnByValue: true,
+            }, 1),
+            new Promise(resolve => { timeout = setTimeout(() => resolve(null), 6500); }),
+          ]);
+          const value = r?.result?.value;
+          if (value?.identity && accountIdentity(value.identity) === uid && socket === cdp.ws
+            && navigation === mainFrameNavigationSerial && currentAccount()?.uid === uid) {
+            const balance = normalizeOfficialCredit(value.remaining, value.total, value.reset);
+            if (balance) {
+              if (uid.startsWith('wdent_')) return { ...balance, creditDetailsStale: balance.credits > 0 && !balance.segments.length };
+              desktop = balance;
+            }
+          }
+        }
+      } catch (_) { /* A reconnect or client version change may invalidate the renderer. */ }
+      finally { clearTimeout(timeout); }
+    }
+    if (!uid.startsWith('wdent_')) {
+      try {
+        const web = await clientRewards.credits(uid);
+        const balance = desktop || normalizeOfficialCredit(web?.remaining);
+        if (balance) {
+          if (Array.isArray(web?.segments) && Math.abs(Number(web.remaining) - balance.credits) < 0.01) {
+            const sum = web.segments.reduce((total, item) => total + item.remaining, 0);
+            if (Math.abs(sum - balance.credits) < 0.02) {
+              balance.segments = sortCreditSegments(web.segments);
+              return balance;
+            }
+          }
+          const cached = accountCreditCache.get(uid);
+          return { ...balance, segments: cached.creditSegments || [], creditDetailsStale: balance.credits > 0 };
+        }
+      } catch (_) { /* A disconnected web session never inherits another account's balance. */ }
+    }
+    if (!desktop) return null;
+    return { ...desktop, segments: accountCreditCache.get(uid).creditSegments || [], creditDetailsStale: desktop.credits > 0 };
+  })().finally(() => officialCreditRequests.delete(uid));
+  officialCreditRequests.set(uid, task);
+  return task;
+}
+
 async function refreshCreditRotationAccounts(currentUid, currentResult) {
   if (!currentResult || !Array.isArray(currentResult.segments) || currentResult.meterError || currentResult.packageError) {
     throw new Error('当前账号积分段不可用');
@@ -10727,7 +10895,10 @@ function handleApi(req, res) {
     let builtinMarkers = {};
     try { builtinMarkers = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'automation-builtins.json'), 'utf8')) || {}; } catch (_) {}
     const runs = Array.from(automationRuns.values()).slice(-50).map(automationPublicRun);
-    return json(res, 200, { ok: true, tasks: tasks.map((task) => ({ ...task, manualRunnable: canManuallyRunTask(task), compatible: isTaskCompatible(task), builtinManaged: builtinMarkers[task.id] === true || builtinMarkers[task.id] && builtinMarkers[task.id].managed === true })), runs });
+    return json(res, 200, { ok: true, tasks: tasks.map((task) => ({ ...task, manualRunnable: canManuallyRunTask(task),
+      rewardsRunnable: PROFILE.id === 'workbuddy-cn' && task.revision >= 3
+        && ['daily-account-checkin', 'daily-growth-and-buddy'].includes(task.id),
+      compatible: isTaskCompatible(task), builtinManaged: builtinMarkers[task.id] === true || builtinMarkers[task.id] && builtinMarkers[task.id].managed === true })), runs });
   }
 
   if (req.method === 'POST' && p === '/api/automations/logs/clear') {
@@ -10773,13 +10944,20 @@ function handleApi(req, res) {
         const id = String(body && body.id || '').trim();
         const task = (typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR)).find((item) => item.id === id);
         if (!task) return json(res, 404, { ok: false, error: '自动化任务不存在' });
-        if (!canManuallyRunTask(task)) return json(res, 409, { ok: false, error: '此任务由事件或定时自动触发，无需手动运行' });
+        if (!canManuallyRunTask(task) && !(clientRewards && cdp.connected && CLIENT_REWARDS_TASK_IDS.has(id) && task.revision >= 3)) {
+          return json(res, 409, { ok: false, error: '此任务由事件或定时自动触发，无需手动运行' });
+        }
         const running = Array.from(automationRuns.values()).find((run) => run.taskId === id && run.status === 'running');
         if (running) return json(res, 409, { ok: false, error: '任务正在运行', run: automationPublicRun(running) });
         const run = startAutomationRun(task);
         return json(res, 202, { ok: true, run: automationPublicRun(run) });
       } catch (error) { return json(res, 400, { ok: false, error: error.message }); }
     });
+  }
+
+  if (p === '/api/automations/rewards-account' && (req.method === 'POST' || req.method === 'GET')) {
+    if (!clientRewards || !cdp.connected) return json(res, 409, { ok: false, error: '请先打开 WorkBuddy 客户端' });
+    return json(res, 200, { ok: true, ...(req.method === 'POST' ? clientRewards.startEnrollment() : clientRewards.enrollmentStatus()) });
   }
 
   if (req.method === 'POST' && p === '/api/automations/safety-review') {
@@ -11343,10 +11521,8 @@ function handleApi(req, res) {
     });
   }
 
-  // The official check-in endpoint is idempotent and reports "already
-  // checked in" for a check-in completed outside WorkDaddy.  Reconcile only
-  // the currently logged-in account when the panel asks for a fresh account
-  // snapshot; this keeps the optional all-account automation opt-in.
+  // A WorkBuddy panel refresh may reconcile official status but must not click
+  // the official check-in card; the enabled automation owns that action.
   if (req.method === 'POST' && p === '/api/accounts/checkin-sync') {
     return readBody(req).then(async (body) => {
       try {
@@ -11359,7 +11535,7 @@ function handleApi(req, res) {
         if (!uid || (current && requestedUid && requestedUid !== String(current.uid || ''))) {
           return json(res, 400, { ok: false, error: '签到状态同步仅支持当前账号' });
         }
-        const result = await claimDailyForUid(uid);
+        const result = await claimDailyForUid(uid, { readOnly: true });
         return json(res, 200, { ok: true, result });
       } catch (error) {
         return json(res, 400, { ok: false, error: error.message });
@@ -11515,8 +11691,10 @@ function handleApi(req, res) {
           const checked = c && c.ok && (c.verified === true || classifyCheckinResult({ httpOk: true, code: c.code, message: c.message }).ok)
             ? c
             : null;
-          const cachedCredit = isAccountIdentityExpired(a) ? null : accountCreditCache.get(a.uid);
+          const cachedCredit = !clientRewards && isAccountIdentityExpired(a) ? null : accountCreditCache.get(a.uid);
           return Object.assign({}, a, { creditSegments: [] }, cachedCredit || {}, {
+            ...(clientRewards ? { creditStale: !cachedCredit?.creditFetchedAt || Date.now() - cachedCredit.creditFetchedAt > 90000,
+              growthEligible: !a.uid.startsWith('wdent_') } : {}),
             checkin: checkinDisplayValue(checked, today),
             activityStreak: growthStreakCache.peek(a.uid),
           });
@@ -11549,6 +11727,15 @@ function handleApi(req, res) {
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       try {
+        if (clientRewards) {
+          if (!listAccounts(DATA_DIR).some(a => a.uid === uid) && currentAccount()?.uid !== uid) {
+            return json(res, 404, { ok: false, error: '账号备份不存在' });
+          }
+          const official = await refreshOfficialWorkBuddyCredit(uid);
+          if (!official) return json(res, 503, { ok: false, stale: true, error: '未能更新余额' });
+          try { accountCreditCache.set(uid, official); } catch (_) { log('[credits] 本地积分缓存写入失败'); }
+          return json(res, 200, { ...official, ok: true, uid, creditFetchedAt: Date.now() });
+        }
         const file = accountBackupFile(uid);
         if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
         const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
@@ -11723,6 +11910,10 @@ function handleApi(req, res) {
         while (cursor < requested.length) {
           const index = cursor++;
           const uid = requested[index];
+          if (clientRewards && uid.startsWith('wdent_')) {
+            results[index] = { uid, status: 'not-applicable' };
+            continue;
+          }
           try {
             const [progress, streak] = await Promise.all([
               dailyProgressCache.get(uid, { force: body.force === true }),
@@ -11748,6 +11939,7 @@ function handleApi(req, res) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       if (PROFILE.capabilities.growthDaily !== true) return json(res, 400, { ok: false, error: '当前客户端不支持成长活跃查询' });
       if (!fs.existsSync(accountBackupFile(uid))) return json(res, 404, { ok: false, error: '账号备份不存在' });
+      if (clientRewards && uid.startsWith('wdent_')) return json(res, 200, { ok: true, uid, activityStreak: { status: 'not-applicable' } });
       const activityStreak = await growthStreakCache.get(uid);
       return json(res, 200, { ok: true, uid, activityStreak });
     });
@@ -11806,6 +11998,12 @@ function handleApi(req, res) {
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       try {
+        if (clientRewards) {
+          if (!listAccounts(DATA_DIR).some(account => account.uid === uid)) return json(res, 404, { ok: false, error: '账号备份不存在' });
+          if (uid.startsWith('wdent_')) return json(res, 200, { ok: true, uid, status: 'not-applicable' });
+          const r = await clientRewards.growth(uid);
+          return r.today ? json(res, 200, { uid, ...r.today }) : json(res, 503, { ok: false, error: '今日活跃暂不可用' });
+        }
         const file = accountBackupFile(uid);
         if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
         const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
@@ -13948,7 +14146,8 @@ setTimeout(() => { migrateAutoCopyTargetRevisionBaselines().catch(() => {}); }, 
 const tickAutomationSchedules = createScheduleTicker(DATA_DIR);
 function runAutomationSchedules() {
   if (PROFILE.capabilities.automations === false) return;
-  tickAutomationSchedules(readCurrentAutomations(), startAutomationRun,
+  const tasks = readCurrentAutomations().filter(task => !clientRewards || cdp.connected || !CLIENT_REWARDS_TASK_IDS.has(task.id));
+  tickAutomationSchedules(tasks, startAutomationRun,
     (id) => Array.from(automationRuns.values()).some((run) => run.taskId === id && run.status === 'running'));
 }
 runAutomationSchedules();

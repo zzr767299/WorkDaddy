@@ -8,6 +8,18 @@ const path = require('node:path');
 const inject = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
 const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
 
+test('growth plan popup is placed outside the account panel when there is room beside it', () => {
+  const start = inject.indexOf('    function positionStatusPopover(');
+  const end = inject.indexOf('    function showStatusPopover(', start);
+  const style = {};
+  const position = new Function('statusPopover', 'panel', 'window', `${inject.slice(start, end)} return positionStatusPopover;`)(
+    { style, classList: { contains: x => x === 'is-daily' }, getBoundingClientRect: () => ({ width: 620, height: 140 }) },
+    { getBoundingClientRect: () => ({ left: 750, right: 1640 }) },
+    { innerWidth: 1666, innerHeight: 874 });
+  position({ getBoundingClientRect: () => ({ left: 915, right: 1060, top: 476, bottom: 500 }) }, 'side');
+  assert.ok(parseInt(style.left, 10) + 620 <= 742);
+});
+
 test('account cards render travel as a full or empty cat liquid badge', () => {
   assert.match(inject, /wbs-daily-rings/);
   assert.match(inject, /wbs-daily-vessel/);

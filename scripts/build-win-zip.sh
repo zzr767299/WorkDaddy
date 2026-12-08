@@ -147,6 +147,7 @@ cp scripts/Stop-WorkDaddy.cmd "$STAGE/Stop-WorkDaddy.cmd"
 printf 'portable\n' > "$STAGE/WorkDaddy.portable"
 # 3.2) scripts\ 本体（含 node_modules/ws、builtin）
 cp -R scripts "$STAGE/scripts"
+(cd "$STAGE/scripts/official-rewards-runtime" && npm ci --ignore-scripts --no-audit --no-fund)
 # 内置资产直接写入 staging，避免修改源码树，也确保最终 ZIP/Setup.exe 一定包含它们。
 rm -rf "$STAGE/scripts/builtin"
 mkdir -p "$STAGE/scripts/builtin"

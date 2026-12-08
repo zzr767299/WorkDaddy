@@ -70,7 +70,7 @@ function claimHarness({stored=null,cached=null}={}) {
   const end=source.indexOf('/** 通过 CDP 把右下角组件',start);
   assert.ok(start>0 && end>start);
   let requests=0,refreshes=0;const records={};
-  const ctx={Map,Promise,Date,PROFILE:{capabilities:{accounts:true,checkin:true}},todayStr:()=> '2026-09-08',
+  const ctx={Map,Promise,Date,clientRewards:null,PROFILE:{capabilities:{accounts:true,checkin:true}},todayStr:()=> '2026-09-08',
     CREDIT_USAGE_STORE:{getDailyCheckin:async()=>stored,saveDailyCheckin:async()=>{}},
     loadCheckinCache:()=>cached?{a:cached}:records,saveCheckinCache:()=>{},
     wdCompatAuthToken:(auth)=>auth && typeof auth.accessToken==='string' ? auth.accessToken : '',
@@ -107,7 +107,7 @@ test('legacy implicit triggers and pending UI are removed; panel event is explic
 test('panel refresh exposes an explicit current-account check-in reconciliation route', () => {
   assert.match(source, /p === '\/api\/accounts\/checkin-sync'/);
   const route = source.slice(source.indexOf("p === '/api/accounts/checkin-sync'"), source.indexOf("if (req.method === 'GET' && p === '/api/accounts')"));
-  assert.match(route, /claimDailyForUid\(uid\)/);
+  assert.match(route, /claimDailyForUid\(uid, \{ readOnly: true \}\)/);
   assert.match(route, /仅支持当前账号/);
   const ui = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
   assert.match(ui, /api\('\/api\/accounts\/checkin-sync'/);
@@ -196,6 +196,11 @@ test('international profiles retire all old builtins and never install new ones;
           Object.values(value).forEach(walk);
         };
         walk(travel.steps);
+        if (domestic && id === 'workbuddy-cn' && process.platform === 'win32') {
+          assert.equal(urls.length, 0);
+          assert.equal(travel.steps[0].steps[0].steps[0].op, 'account.buddyTravel');
+          continue;
+        }
         assert.ok(urls.length > 0);
         const expectedOrigin = PROFILES[id].kind === 'codebuddy' ? PROFILES[id].apiHost : 'https://www.workbuddy.cn';
         assert.ok(urls.every(origin => origin === expectedOrigin), id + ': preserve WorkBuddy endpoints and isolate CodeBuddy origins');
