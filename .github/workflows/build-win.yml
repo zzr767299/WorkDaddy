@@ -33,15 +33,23 @@ jobs:
           cache: false
 
       - name: 校验 CRLF（cmd 必须 CRLF，否则 cmd.exe 解析括号块会失败）
-        shell: bash
+        shell: pwsh
         run: |
-          for f in scripts/*.cmd; do
-            if ! grep -q $'\r' "$f"; then
-              echo "::error::$f 不是 CRLF，无法在 Windows 使用，请转换"
+          foreach ($f in Get-ChildItem -LiteralPath scripts -Filter '*.cmd' -File) {
+            $bytes = [IO.File]::ReadAllBytes($f.FullName)
+            $hasBareLf = $false
+            for ($i = 0; $i -lt $bytes.Length; $i++) {
+              if ($bytes[$i] -eq 10 -and ($i -eq 0 -or $bytes[$i - 1] -ne 13)) {
+                $hasBareLf = $true
+                break
+              }
+            }
+            if ($hasBareLf) {
+              Write-Host "::error::scripts/$($f.Name) 包含非 CRLF 换行，无法在 Windows 安全使用，请转换"
               exit 1
-            fi
-          done
-          echo "所有 .cmd 均为 CRLF ✓"
+            }
+          }
+          Write-Host "所有 .cmd 均为 CRLF ✓"
 
       - name: 解析版本号
         id: ver
