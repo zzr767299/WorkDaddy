@@ -81,6 +81,8 @@ jobs:
         shell: bash
         env:
           WORKDADDY_BUILD_VERSION: ${{ steps.ver.outputs.version }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
         run: |
           WORKDADDY_BUILD_PROFILE=workbuddy-cn bash scripts/build-win-zip.sh
           WORKDADDY_BUILD_PROFILE=workbuddy-ai bash scripts/build-win-zip.sh

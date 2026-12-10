@@ -3,6 +3,8 @@
 # build-win-installer.ps1 使用 ZIP 编译 Setup.exe，成功后将 ZIP 发布为 Portable。
 # 可选：内置 node_modules/ws（面板 DevTools 代理依赖；无则代理功能降级，其余功能不受影响）
 set -euo pipefail
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 
 # Git Bash on a clean Windows machine may expose a Microsoft Store python3
 # stub that exits without running Python.  Accept an explicit interpreter and
