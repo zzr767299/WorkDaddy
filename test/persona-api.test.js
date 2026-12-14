@@ -21,6 +21,7 @@ function harness(t, profile = 'workbuddy-cn') {
     PROFILE: { kind: profile.startsWith('workbuddy') ? 'workbuddy' : 'codebuddy', dataRoot, capabilities: { accounts: true } },
     DATA_DIR: path.join(root, 'WorkDaddy'), URL, ...persona,
     currentAccount: () => ({ uid: 'b' }), listAccounts: () => [{ uid: 'a' }],
+    backupCurrent: () => {}, switchWorkBuddyWithOfficial: async () => null,
     assertAccountSwitchIdle: async () => { if (locked) throw new Error('busy'); locked = true; return () => { locked = false; }; },
     reloadWorkBuddyPage: async () => { reloads++; }, log: () => {}, readBody: req => Promise.resolve(req.body),
     json: (res, status, body) => ({ status, body }),
@@ -95,7 +96,7 @@ test('shared switching protects authentication until projection succeeds and und
   const options={dataRoot:h.dataRoot,backupRoot:h.context.DATA_DIR,accounts:[{uid:'a'},{uid:'b'}],currentUid:'b'};
   persona.configurePersona({...options,mode:'shared',sourceUid:'legacy',revision:persona.listPersonaSources(options).find(s=>s.uid==='legacy').revision});
   const context=vm.createContext({...h.context,codeBuddyNative:null,switchTo:async()=>{throw new Error('auth failed');}});
-  const seam=daemon.slice(daemon.indexOf('async function switchAccountForProfile(uid)'),daemon.indexOf('\nfunction scheduleBackup('));
+  const seam=daemon.slice(daemon.indexOf('async function switchAccountForProfile(uid,'),daemon.indexOf('\nfunction scheduleBackup('));
   vm.runInContext(seam,context);
   await assert.rejects(context.switchAccountForProfile('a'),/auth failed/);
   assert.equal(fs.existsSync(path.join(h.dataRoot,'user-a-personal')),false);
@@ -118,7 +119,7 @@ for (const profile of ['workbuddy-cn', 'workbuddy-ai']) {
       listAccounts: () => options.accounts,
       switchTo: async (_, uid) => { switches.push(uid); current = { uid }; return current; },
     });
-    const seam = daemon.slice(daemon.indexOf('async function switchAccountForProfile(uid)'), daemon.indexOf('\nfunction scheduleBackup('));
+    const seam = daemon.slice(daemon.indexOf('async function switchAccountForProfile(uid,'), daemon.indexOf('\nfunction scheduleBackup('));
     vm.runInContext(seam, context);
     assert.equal((await context.switchAccountForProfile(targetUid)).uid, targetUid);
     assert.deepEqual(switches, [targetUid]);
@@ -138,7 +139,7 @@ test('login-page auth failure rolls shared persona back; a different logged-in a
   const context = vm.createContext({ ...h.context, codeBuddyNative: null, currentAccount: () => null,
     listAccounts: () => options.accounts, switchTo: async () => { throw new Error('auth failed'); },
   });
-  const seam = daemon.slice(daemon.indexOf('async function switchAccountForProfile(uid)'), daemon.indexOf('\nfunction scheduleBackup('));
+  const seam = daemon.slice(daemon.indexOf('async function switchAccountForProfile(uid,'), daemon.indexOf('\nfunction scheduleBackup('));
   vm.runInContext(seam, context);
   await assert.rejects(context.switchAccountForProfile('a'), /auth failed/);
   assert.equal(fs.existsSync(path.join(h.dataRoot, 'user-a-personal')), false);

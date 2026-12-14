@@ -15600,6 +15600,142 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return '';
     }
 
+    // WorkBuddy 5.13+ owns multi-account switching in the main process. Writing
+    // auth/*.info directly is no longer authoritative: the official in-memory
+    // account manager restores the old account on its next switch event. Route
+    // both WorkDaddy's switch button and the official account menu through the
+    // same local API so sessions, pins, automations, and post-switch reload are
+    // handled in one transaction.
+    function installOfficialAccountSwitchBridge() {
+      if (PROFILE_ID.indexOf('workbuddy-') !== 0) return null;
+      var disposed = false;
+      var retryTimer = null;
+      var currentHandle = null;
+      var switching = false;
+
+      function attach() {
+        retryTimer = null;
+        if (disposed) return null;
+        var wb = window.wb;
+        if (!wb || typeof wb.invoke !== 'function') {
+          retryTimer = setBuildTimeout(attach, 250);
+          return null;
+        }
+        var prior = window.__wbsOfficialAccountSwitchBridge;
+        if (prior && typeof prior.dispose === 'function') {
+          try { prior.dispose(); } catch (_) {}
+        }
+        var original = window.__wbsOfficialAccountSwitchOriginalInvoke || wb.invoke;
+        var handleDisposed = false;
+        function bridge(channel, target) {
+          if (disposed || handleDisposed || channel !== 'accountSwitch.switchTo' ||
+              !target || typeof target !== 'object' || !String(target.uid || '').trim()) {
+            return original.apply(wb, arguments);
+          }
+          if (switching) {
+            toast('账号正在切换，请稍后重试', false, root);
+            return Promise.resolve({ success: false, reason: 'workdaddy-switch-in-progress' });
+          }
+          switching = true;
+          var officialTarget = {
+            uid: String(target.uid || '').trim(),
+            enterpriseId: String(target.enterpriseId || 'personal').trim() || 'personal',
+            isTencent: target.isTencent === true,
+          };
+          if (target.navigateTo != null) officialTarget.navigateTo = target.navigateTo;
+          return api('/api/accounts').then(function (snapshot) {
+            var match = ((snapshot && snapshot.accounts) || []).find(function (account) {
+              return String(account.rawUid || account.uid || '') === officialTarget.uid &&
+                String(account.enterpriseId || 'personal') === officialTarget.enterpriseId;
+            });
+            if (!match || !match.uid) throw new Error('未找到对应的 WorkDaddy 账号备份');
+            return api('/api/switch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                uid: String(match.uid),
+                officialTarget: officialTarget,
+                reload: true,
+                currentConversationId: acSwitchConversationId(),
+              }),
+            });
+          }).then(function (result) {
+            return Object.assign({ success: true }, result || {});
+          }, function (error) {
+            var message = String(error && error.message || error);
+            // The official host may reload the renderer before this request's
+            // response returns. That is a successful transition boundary, not a
+            // switch failure; the new page re-installs the bridge and reports
+            // the final account identity.
+            if (/Failed to fetch|Load failed|NetworkError/i.test(message)) {
+              return { success: true, reloading: true };
+            }
+            toast('切换失败: ' + message, true, root);
+            return { success: false, reason: 'workdaddy-preflight-failed', message };
+          }).then(function (result) {
+            switching = false;
+            return result;
+          });
+        }
+        try {
+          wb.invoke = bridge;
+        } catch (_) {
+          retryTimer = setBuildTimeout(attach, 500);
+          return null;
+        }
+        window.__wbsOfficialAccountSwitchOriginalInvoke = original;
+        var handle = {
+          bridge: bridge,
+          dispose: function () {
+            if (handleDisposed) return;
+            handleDisposed = true;
+            switching = false;
+            if (wb.invoke === bridge) wb.invoke = original;
+            if (window.__wbsOfficialAccountSwitchBridge === handle) {
+              try { delete window.__wbsOfficialAccountSwitchBridge; } catch (_) { window.__wbsOfficialAccountSwitchBridge = null; }
+            }
+            if (window.__wbsOfficialAccountSwitchOriginalInvoke === original) {
+              try { delete window.__wbsOfficialAccountSwitchOriginalInvoke; } catch (_) { window.__wbsOfficialAccountSwitchOriginalInvoke = null; }
+            }
+          },
+        };
+        currentHandle = handle;
+        window.__wbsOfficialAccountSwitchBridge = handle;
+        return handle;
+      }
+
+      registerDisposer(function () {
+        disposed = true;
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = null;
+        if (currentHandle) currentHandle.dispose();
+      });
+      return attach();
+    }
+    installOfficialAccountSwitchBridge();
+
+    function installOfficialAccountSwitchPromptBridge() {
+      if (PROFILE_ID.indexOf('workbuddy-') !== 0 ||
+          typeof window.__wbOn !== 'function' ||
+          !window.workbuddyDesktop ||
+          typeof window.workbuddyDesktop.invoke !== 'function') return null;
+      var off = window.__wbOn('workbuddy:accountSwitch:prompt', function (prompt) {
+        if (window.__wbsOfficialSwitchAutoAccept !== true ||
+            !prompt || !String(prompt.requestId || '') ||
+            String(prompt.kind || '') !== 'confirm') return;
+        try {
+          var reply = window.workbuddyDesktop.invoke('accountSwitchPrompt.reply', {
+            requestId: String(prompt.requestId),
+            accepted: true,
+          });
+          if (reply && typeof reply.catch === 'function') reply.catch(function () {});
+        } catch (_) {}
+      });
+      if (typeof off === 'function') registerDisposer(off);
+      return off;
+    }
+    installOfficialAccountSwitchPromptBridge();
+
     /** 会话身份签名：当前激活会话的官方 conversation ID（SDK 优先，其次旧版回退通道）。
      *  取不到返回 '' → 调用方保守跳过判定（绝不回退任意会话/标题/文本） */
     function acSessionSig(sessionRoot) {

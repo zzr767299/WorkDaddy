@@ -29,6 +29,7 @@ const {
   collectLineageMembersForDelete,
   setAutoCopyMapping,
   getAutoCopyMapping,
+  findAutoCopySourceMembersForTarget,
   migrateAutoCopyTargetRevisions,
   getAutoCopySessionMemberRecords,
   selectLatestAutoCopyMember,
@@ -345,6 +346,22 @@ test('split lineages can be merged without losing either physical session', () =
     { uid: 'source', id: 'source-session' },
   ]);
   assert.equal(getAutoCopyMapping(dataDir, detached, 'third').targetId, 'third-copy');
+});
+
+test('copy mappings reveal the original source even when the reverse index is missing', () => {
+  const dataDir = tempDataDir();
+  const lineageId = ensureAutoCopySession(dataDir, 'personal', 'personal-original');
+  addAutoCopySessionMember(dataDir, lineageId, 'enterprise', 'enterprise-copy');
+  setAutoCopyMapping(dataDir, lineageId, 'enterprise', {
+    targetId: 'enterprise-copy',
+    sourceUid: 'personal',
+    sourceRevision: JSON.stringify(['personal-original', 'personal', 1, 2, 'active', 'title', '']),
+  });
+  assert.deepEqual(findAutoCopySourceMembersForTarget(dataDir, 'enterprise', 'enterprise-copy'), [{
+    lineageId,
+    uid: 'personal',
+    id: 'personal-original',
+  }]);
 });
 
 test('long account chains reuse one lineage and clean up without duplicate members', () => {

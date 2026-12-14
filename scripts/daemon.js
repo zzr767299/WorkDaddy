@@ -129,6 +129,7 @@ const {
   isAutoCopyTargetExcluded,
   getAutoCopyMapping,
   getAutoCopyMappings,
+  findAutoCopySourceMembersForTarget,
   migrateAutoCopyTargetRevisions: migrateAutoCopyTargetRevisionsFromMeta,
   setAutoCopyMapping,
   deleteAutoCopyMapping,
@@ -551,8 +552,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // #507: explicit cleanup of old Windows client temp files, only before a verified cold launch.
 // 1.2.81：在共享目标分支加入视频壁纸及失败重试、主题路径边界修复。
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
-const DAEMON_VERSION = '1.2.94';
-const DAEMON_BUILD_ID = 'release-1.2.94-account-card-data';
+const DAEMON_VERSION = '1.2.101';
+const DAEMON_BUILD_ID = 'release-1.2.101-official-account-switch';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
@@ -1964,12 +1965,221 @@ function syncCodeBuddyAuth() {
   nativeAuthSyncTail = work;
   return work;
 }
-async function switchAccountForProfile(uid) {
+function officialSwitchAccountKey(account) {
+  return JSON.stringify([
+    String(account && account.uid || '').trim(),
+    String(account && account.enterpriseId || 'personal').trim() || 'personal',
+  ]);
+}
+
+async function readRendererAccountProfile() {
+  if (!cdp.connected) return null;
+  try {
+    const result = await cdpSend('Runtime.evaluate', {
+      expression: `(async function () {
+        try {
+          var account = globalThis.wb && globalThis.wb.account;
+          var profile = account && typeof account.profile === 'function' ? await account.profile() : null;
+          if (!profile || !profile.uid) return null;
+          return {
+            uid: String(profile.uid),
+            nickname: typeof profile.nickname === 'string' ? profile.nickname : '',
+            type: typeof profile.type === 'string' ? profile.type : '',
+            enterpriseId: typeof profile.enterpriseId === 'string' ? profile.enterpriseId : '',
+            editionType: typeof profile.editionType === 'string' ? profile.editionType : '',
+          };
+        } catch (_) {
+          return null;
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const profile = result && result.result && result.result.value;
+    if (!profile || !profile.uid) return null;
+    return {
+      ...profile,
+      uid: accountIdentity(profile),
+      rawUid: String(profile.uid),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function readOfficialAccountSwitchState() {
+  if (PROFILE.kind !== 'workbuddy' || !cdp.connected) return null;
+  try {
+    const result = await cdpSend('Runtime.evaluate', {
+      expression: `(async function () {
+        try {
+          var wb = globalThis.wb;
+          var invoke = globalThis.__wbsOfficialAccountSwitchOriginalInvoke ||
+            (wb && typeof wb.invoke === 'function' ? wb.invoke : null);
+          if (!wb || typeof invoke !== 'function') return { supported: false };
+          var list = await invoke.call(wb, 'accountSwitch.listAccounts', { includeHandshake: true });
+          if (!list || list.legacy === true || !Array.isArray(list.accounts)) return { supported: false };
+          return {
+            supported: true,
+            current: list.current && {
+              uid: String(list.current.uid || ''),
+              enterpriseId: String(list.current.enterpriseId || 'personal'),
+            },
+            accounts: list.accounts.filter(function (account) {
+              return account && account.uid && account.handshake == null && account.wb && account.wb.pluginEnabled === true;
+            }).map(function (account) {
+              return {
+                uid: String(account.uid || ''),
+                enterpriseId: String(account.enterpriseId || 'personal'),
+                isTencent: !!(account.enterprise && account.enterprise.isTencent),
+              };
+            }),
+          };
+        } catch (_) {
+          return { supported: false };
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const state = result && result.result && result.result.value;
+    return state && state.supported === true ? state : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function armOfficialAccountSwitchReload() {
+  let frameId = null;
+  try {
+    const tree = await cdpSend('Page.getFrameTree');
+    frameId = tree && tree.frameTree && tree.frameTree.frame && tree.frameTree.frame.id;
+  } catch (_) {}
+  return armPendingReloadInjection(frameId);
+}
+
+async function waitForAccountIdentity(uid, timeoutMs = 12000) {
+  const target = String(uid || '').trim();
+  const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0);
+  while (target) {
+    const current = currentAccount();
+    if (current && String(current.uid || '') === target) return true;
+    if (Date.now() >= deadline) return false;
+    await sleep(200);
+  }
+  return false;
+}
+
+async function switchWorkBuddyWithOfficial(uid, requestedTarget = null) {
+  const state = await readOfficialAccountSwitchState();
+  if (!state) return null;
+  const account = listAccounts(DATA_DIR).find(item => String(item.uid) === String(uid));
+  if (!account) throw new Error('未找到该账号的本地元数据');
+  const target = {
+    uid: String(requestedTarget && requestedTarget.uid || account.rawUid || account.uid || '').trim(),
+    enterpriseId: String(requestedTarget && requestedTarget.enterpriseId || account.enterpriseId || 'personal').trim() || 'personal',
+    isTencent: requestedTarget ? requestedTarget.isTencent === true : false,
+  };
+  if (requestedTarget && requestedTarget.navigateTo != null) target.navigateTo = requestedTarget.navigateTo;
+  if (!target.uid) throw new Error('官方账号缺少 uid');
+  const targetKey = officialSwitchAccountKey(target);
+  const officialAccount = state.accounts.find(item => officialSwitchAccountKey(item) === targetKey);
+  if (!officialAccount) throw new Error('官方账号列表中没有该登录身份，请先在 WorkBuddy 官方菜单登录');
+  target.isTencent = officialAccount.isTencent === true;
+  if (state.current && officialSwitchAccountKey(state.current) === targetKey) {
+    return {
+      uid: String(account.uid),
+      nickname: account.nickname || '',
+      nativeSwitched: true,
+      officialMultiAccount: true,
+      unchanged: true,
+    };
+  }
+
+  const pendingReload = await armOfficialAccountSwitchReload();
+  let switched;
+  try {
+    const result = await cdpSend('Runtime.evaluate', {
+      expression: `(async function () {
+        try {
+          var wb = globalThis.wb;
+          var invoke = globalThis.__wbsOfficialAccountSwitchOriginalInvoke ||
+            (wb && typeof wb.invoke === 'function' ? wb.invoke : null);
+          if (!wb || typeof invoke !== 'function') return { success: false, unsupported: true };
+          var previousAutoAccept = globalThis.__wbsOfficialSwitchAutoAccept;
+          globalThis.__wbsOfficialSwitchAutoAccept = true;
+          try {
+            var switchPromise = invoke.call(wb, 'accountSwitch.switchTo', ${JSON.stringify(target)});
+            Promise.resolve(switchPromise).catch(function () {}).finally(function () {
+              globalThis.__wbsOfficialSwitchAutoAccept = previousAutoAccept;
+            });
+            return { success: true, queued: true };
+          } catch (error) {
+            globalThis.__wbsOfficialSwitchAutoAccept = previousAutoAccept;
+            return { success: false, error: String(error && error.message || error).slice(0, 240) };
+          }
+        } catch (error) {
+          return { success: false, error: String(error && error.message || error).slice(0, 240) };
+        }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    switched = result && result.result && result.result.value;
+  } catch (error) {
+    if (await waitForAccountIdentity(uid)) {
+      log('[switch] 官方页面已重载，切换后的账号身份已确认');
+      return {
+        uid: String(account.uid),
+        nickname: account.nickname || '',
+        nativeSwitched: true,
+        officialMultiAccount: true,
+        reloadPending: pendingReload,
+      };
+    }
+    settlePendingReloadInjection(pendingReload, false);
+    throw error;
+  }
+  if (!switched || switched.success !== true) {
+    if (await waitForAccountIdentity(uid)) {
+      log('[switch] 官方调用返回前已完成切换，继续同步会话');
+      return {
+        uid: String(account.uid),
+        nickname: account.nickname || '',
+        nativeSwitched: true,
+        officialMultiAccount: true,
+        reloadPending: pendingReload,
+      };
+    }
+    settlePendingReloadInjection(pendingReload, false);
+    if (switched && switched.unsupported) return null;
+    const reason = String(switched && (switched.reason || switched.error) || '').trim();
+    throw new Error('官方账号切换失败' + (reason ? ': ' + reason : ''));
+  }
+  return {
+    uid: String(account.uid),
+    nickname: account.nickname || '',
+    nativeSwitched: true,
+    officialMultiAccount: true,
+    reloadPending: pendingReload,
+  };
+}
+
+async function switchAccountForProfile(uid, options = {}) {
   await captureSessionPins();
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
       backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid: String((currentAccount() || {}).uid || ''), targetUid: String(uid) }) : null;
-    try { return await switchTo(DATA_DIR, uid, log); }
+    try {
+      if (PROFILE.kind === 'workbuddy') {
+        try { backupCurrent(DATA_DIR, log); } catch (error) {
+          log(`[switch] 切换前备份当前登录信息失败，继续使用已有备份: ${error.message}`);
+        }
+        const official = await switchWorkBuddyWithOfficial(uid, options.officialTarget || null);
+        if (official) return official;
+      }
+      return await switchTo(DATA_DIR, uid, log);
+    }
     catch (error) { if (sharing && sharing.rollback) sharing.rollback(); throw error; }
   }
   await syncCodeBuddyAuth();
@@ -3999,7 +4209,8 @@ function automationSwitchAccount(account, options = {}) {
     let releaseRendererReload = null;
     try {
       if (options.isCancelled && options.isCancelled()) throw new Error('任务已停止');
-      const active = currentAccount();
+      const liveAccount = typeof readRendererAccountProfile === 'function' ? await readRendererAccountProfile() : null;
+      const active = liveAccount || currentAccount();
       const sourceUid = String(active && active.uid || '');
       if (active && active.uid === uid) return { ok: true, uid, switched: false };
       automationSwitchProgress(options, options.restore ? 'restoring-account' : 'switching-account');
@@ -4007,6 +4218,8 @@ function automationSwitchAccount(account, options = {}) {
       await preserveAccountSwitchTheme(uid);
       if (options.isCancelled && options.isCancelled()) throw new Error('任务已停止');
       const acct = await switchAccountForProfile(uid);
+      pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
+      if (acct.officialMultiAccount && acct.reloadPending) await acct.reloadPending.ready;
       let automationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
       let officialAutomationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
       if (sourceUid && sourceUid !== uid && typeof automationSyncEnabled === 'function' && automationSyncEnabled()) {
@@ -4017,8 +4230,7 @@ function automationSwitchAccount(account, options = {}) {
         try { Object.assign(officialAutomationSync, await syncOfficialAccountAutomations(sourceUid, uid)); }
         catch (error) { officialAutomationSync.error = '官方定时任务同步失败'; log(`[automation-switch] 官方定时任务同步失败: ${error.message}`); }
       }
-      pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
-      await reloadWorkBuddyPage({ account: acct });
+      if (!acct.officialMultiAccount) await reloadWorkBuddyPage({ account: acct });
       if (pendingAutomationAccountSwitch) {
         const switchEvent = pendingAutomationAccountSwitch;
         pendingAutomationAccountSwitch = null;
@@ -6031,8 +6243,17 @@ async function copySessionRecord(src, targetUid, options = {}) {
   assertSessionAccountIdentity(sourceUid);
   assertSessionAccountIdentity(targetUid);
   // Provenance, not matching titles/timestamps, identifies an existing copy.
-  const lineageId = options.lineageId || getAutoCopySession(DATA_DIR, sourceUid, src.id).lineageId ||
+  let lineageId = options.lineageId || getAutoCopySession(DATA_DIR, sourceUid, src.id).lineageId ||
     ensureAutoCopySession(DATA_DIR, sourceUid, src.id, { enabled: false });
+  const historicalSources = typeof findAutoCopySourceMembersForTarget === 'function'
+    ? findAutoCopySourceMembersForTarget(DATA_DIR, sourceUid, src.id).filter(item => item.uid === targetUid)
+    : [];
+  const historicalLineage = historicalSources.find(item => item.lineageId && item.lineageId !== lineageId);
+  if (historicalLineage) {
+    const merged = typeof mergeAutoCopyLineages === 'function'
+      ? mergeAutoCopyLineages(DATA_DIR, lineageId, historicalLineage.lineageId) : { ok: false };
+    if (merged && merged.ok) lineageId = historicalLineage.lineageId;
+  }
   // Multiple session workers may finish together. Serialize only the shared
   // meta.json read-modify-write operations; filesystem snapshots stay parallel.
   const withAutoCopyMetaWrite = (task) => {
@@ -6076,6 +6297,7 @@ async function copySessionRecord(src, targetUid, options = {}) {
     const mapping = getAutoCopyMapping(DATA_DIR, lineageId, targetUid);
     const reverseMapping = getAutoCopyMapping(DATA_DIR, lineageId, sourceUid);
     const ids = new Set(getAutoCopySessionMembers(DATA_DIR, lineageId, targetUid));
+    for (const item of historicalSources) ids.add(item.id);
     if (mapping && mapping.targetId) ids.add(mapping.targetId);
     const candidates = [];
     for (const id of ids) {
@@ -13657,7 +13879,34 @@ function handleApi(req, res) {
 
   if (req.method === 'POST' && p === '/api/switch') {
     return readBody(req).then(async (body) => {
-      const uid = (body.uid || '').trim();
+      let officialTarget = null;
+      if (body.officialTarget && typeof body.officialTarget === 'object') {
+        const rawUid = String(body.officialTarget.uid || '').trim();
+        const enterpriseId = String(body.officialTarget.enterpriseId || 'personal').trim() || 'personal';
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(rawUid) || !/^[A-Za-z0-9_-]{1,128}$/.test(enterpriseId)) {
+          return json(res, 400, { ok: false, error: '官方账号标识无效' });
+        }
+        officialTarget = {
+          uid: rawUid,
+          enterpriseId,
+          isTencent: body.officialTarget.isTencent === true,
+        };
+        if (body.officialTarget.navigateTo != null) officialTarget.navigateTo = body.officialTarget.navigateTo;
+      }
+      let uid = String(body.uid || '').trim();
+      if (!uid && officialTarget) {
+        uid = accountIdentity(officialTarget);
+        const targetAccount = listAccounts(DATA_DIR).find(item =>
+          String(item.uid) === String(uid) &&
+          String(item.rawUid || '') === officialTarget.uid &&
+          String(item.enterpriseId || 'personal') === officialTarget.enterpriseId
+        );
+        if (targetAccount) officialTarget = {
+          ...officialTarget,
+          uid: String(targetAccount.rawUid || officialTarget.uid),
+          enterpriseId: String(targetAccount.enterpriseId || officialTarget.enterpriseId),
+        };
+      }
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       const releaseRendererReload = body.reload ? beginRendererReloadPriority() : null;
       let releaseAccountSwitch = null;
@@ -13665,7 +13914,8 @@ function handleApi(req, res) {
         // 只记录源账号；自动复制队列会在 renderer 刷新并完成组件注入后重新规划。
         // 不在这里预规划，否则大量会话的同步 SQLite/文件扫描会让切换界面长时间无响应。
         releaseAccountSwitch = await assertAccountSwitchIdle();
-        const sourceAccount = currentAccount() || {};
+        const liveSourceAccount = typeof readRendererAccountProfile === 'function' ? await readRendererAccountProfile() : null;
+        const sourceAccount = liveSourceAccount || currentAccount() || {};
         const sourceUid = String(sourceAccount.uid || '').trim();
         let currentConversationRow = null;
         let currentConversationId = isValidSessionId(String(body.currentConversationId || '').trim())
@@ -13687,7 +13937,7 @@ function handleApi(req, res) {
         }
         if (sessionAccountAmbiguous(sourceUid)) currentConversationId = '';
         if (sourceUid !== uid) await preserveAccountSwitchTheme(uid);
-        const acct = await switchAccountForProfile(uid);
+        const acct = await switchAccountForProfile(uid, { officialTarget });
         const hint = acct.nativeSwitched ? '原生登录态已切换，无需重启客户端' : '登录文件已切换，请刷新窗口使新账号生效';
         let automationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
         let officialAutomationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
@@ -13711,13 +13961,24 @@ function handleApi(req, res) {
         if (body.reload) {
           try {
             pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
-            // The user-facing switch must not wait for the injected panel's
-            // readiness promise (which can take the full 5s timeout on a slow
-            // renderer). The pending injection remains in place and the copy
-            // worker will yield on it before touching session files.
-            await reloadWorkBuddyPage({ waitForInjection: false, account: acct });
-            reloaded = true;
-            log('[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
+            if (acct.officialMultiAccount) {
+              // The official multi-account host owns navigation and reloads the
+              // renderer itself. Reloading again with the stale accountSnapshot
+              // was the root cause of "switched but stayed on the old account".
+              reloaded = true;
+              log('[switch] 已通过 WorkBuddy 官方多账号入口切换');
+              if (body.waitForInjection === true && acct.reloadPending) {
+                await acct.reloadPending.ready;
+              }
+            } else {
+              // The user-facing switch must not wait for the injected panel's
+              // readiness promise (which can take the full 5s timeout on a slow
+              // renderer). The pending injection remains in place and the copy
+              // worker will yield on it before touching session files.
+              await reloadWorkBuddyPage({ waitForInjection: false, account: acct });
+              reloaded = true;
+              log('[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
+            }
             // 某些 renderer 不发送 Page.loadEventFired；给正常 load 事件
             // 留出时间后再兜底派发，避免在空白页面上启动自动化任务。
             const fallbackNavigationSerial = mainFrameNavigationSerial;
@@ -13751,6 +14012,7 @@ function handleApi(req, res) {
           uid: acct.uid,
           nickname: acct.nickname,
           reloaded,
+          officialMultiAccount: acct.officialMultiAccount === true,
           autoCopy: autoCopyJob ? { jobId: autoCopyJob.id, total: autoCopyJob.total, openSessionId: autoCopyJob.openSessionId || '' } : { total: 0 },
           automationSync,
           officialAutomationSync,

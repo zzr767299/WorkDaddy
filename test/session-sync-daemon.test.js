@@ -661,7 +661,7 @@ test('manual and automatic switching bypass session activity while retaining ope
     (await ctx.assertAccountSwitchIdle())();
   }
   for (const block of [source.slice(source.indexOf('function automationSwitchAccount('), source.indexOf('function startAutomationRun(')), source.slice(source.indexOf("if (req.method === 'POST' && p === '/api/switch')"))]) {
-    assert.ok(/await (assertAccountSwitchIdle|acquireAutomationAccountSwitch)\(/.test(block) && block.search(/await (assertAccountSwitchIdle|acquireAutomationAccountSwitch)\(/) < block.indexOf('await switchAccountForProfile(uid)'));
+    assert.ok(/await (assertAccountSwitchIdle|acquireAutomationAccountSwitch)\(/.test(block) && block.search(/await (assertAccountSwitchIdle|acquireAutomationAccountSwitch)\(/) < block.indexOf('await switchAccountForProfile(uid'));
   }
 });
 test('mixed sync jobs continue after divergence and report every result', async () => {

@@ -85,7 +85,7 @@ for (const owner of ['', 'other-account']) {
 }
 
 const inject = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
-const captureSource = inject.slice(inject.indexOf('    function acActiveConversationId()'), inject.indexOf('    /** 会话身份签名：'));
+const captureSource = inject.slice(inject.indexOf('    function acActiveConversationId()'), inject.indexOf('    // WorkBuddy 5.13+ owns'));
 const compat = require('../scripts/workbuddy-compat');
 
 function rendererCapture(profileId, adapter, window = {}) {

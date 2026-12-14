@@ -1481,6 +1481,41 @@ function getAutoCopyMappings(dataDir, lineageIds, targetUid) {
   return result;
 }
 
+// Resolve the other account member that produced this physical copy. This
+// complements sessionIndex: legacy or imported metadata can contain a valid
+// mapping edge without an indexed reverse member, which previously caused a
+// missing target payload to be recreated under a new session id.
+function findAutoCopySourceMembersForTarget(dataDir, targetUid, targetId) {
+  const config = readAutoCopyConfig(dataDir);
+  const wantedTargetUid = String(targetUid || '').trim();
+  const wantedTargetId = String(targetId || '').trim();
+  if (!wantedTargetUid || !wantedTargetId) return [];
+  const found = new Map();
+  const add = (lineageId, uid, revision) => {
+    let parts;
+    try { parts = JSON.parse(revision); } catch (_) { return; }
+    if (!Array.isArray(parts) || parts.length < 2) return;
+    const sourceId = String(parts[0] || '').trim();
+    const sourceUid = String(parts[1] || uid || '').trim();
+    if (!sourceId || !sourceUid || sourceUid === wantedTargetUid) return;
+    found.set(JSON.stringify([lineageId, sourceUid, sourceId]), {
+      lineageId: String(lineageId || ''),
+      uid: sourceUid,
+      id: sourceId,
+    });
+  };
+  for (const [key, mapping] of Object.entries(config.copies || {})) {
+    if (!mapping || String(mapping.targetId || '') !== wantedTargetId) continue;
+    let lineageId;
+    let mappingTargetUid;
+    try { [lineageId, mappingTargetUid] = JSON.parse(key); } catch (_) { continue; }
+    if (String(mappingTargetUid || '') !== wantedTargetUid) continue;
+    for (const [uid, revision] of Object.entries(mapping.sourceRevisions || {})) add(lineageId, uid, revision);
+    add(lineageId, mapping.sourceUid, mapping.sourceRevision);
+  }
+  return Array.from(found.values());
+}
+
 function autoCopyTargetRowRevision(row) {
   return JSON.stringify([
     String(row && row.id || ''), String(row && row.user_id || ''),
@@ -2143,6 +2178,7 @@ module.exports = {
   isAutoCopyTargetExcluded,
   getAutoCopyMapping,
   getAutoCopyMappings,
+  findAutoCopySourceMembersForTarget,
   migrateAutoCopyTargetRevisions,
   setAutoCopyMapping,
   deleteAutoCopyMapping,

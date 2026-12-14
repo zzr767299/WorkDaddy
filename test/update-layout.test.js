@@ -153,14 +153,15 @@ test('updaters fail loudly and leave a durable attempt trail', () => {
   assert.match(win, /新版 daemon 在 60 秒内未就绪/);
 });
 
-test('account switching refreshes WorkBuddy after replacing auth without restarting it', () => {
+test('account switching uses official multi-account flow without an extra reload', () => {
   const script = read('daemon.js');
   const lib = read('lib.js');
   const routeStart = script.indexOf("if (req.method === 'POST' && p === '/api/switch')");
   assert.notEqual(routeStart, -1);
-  const route = script.slice(routeStart, routeStart + 5200);
-  const copy = route.indexOf('await switchAccountForProfile(uid)');
+  const route = script.slice(routeStart, routeStart + 9000);
+  const copy = route.indexOf('await switchAccountForProfile(uid, { officialTarget })');
   assert.notEqual(copy, -1);
+  assert.match(route, /if \(acct\.officialMultiAccount\)/);
   assert.match(route, /await reloadWorkBuddyPage\(\{ waitForInjection: false, account: acct \}\)/);
   assert.doesNotMatch(route, /await quitWorkBuddy\(\)/);
   assert.doesNotMatch(route, /await relaunchWorkBuddy\(\)/);
@@ -347,10 +348,11 @@ test('WorkDaddy-triggered reload injects on the new main execution context befor
 
   const switchStart = script.indexOf("if (req.method === 'POST' && p === '/api/switch')");
   const switchRoute = script.slice(switchStart, switchStart + 9000);
-  const switchWrite = switchRoute.indexOf('await switchAccountForProfile(uid)');
+  const switchWrite = switchRoute.indexOf('await switchAccountForProfile(uid,');
   assert.notEqual(switchWrite, -1);
   assert.doesNotMatch(switchRoute.slice(0, switchWrite), /buildAutoCopyPlan\(/, 'session planning must not delay auth replacement and renderer reload');
-  assert.ok(switchRoute.indexOf('await reloadWorkBuddyPage({ waitForInjection: false })') < switchRoute.indexOf('startAutoCopyJob('), 'renderer reload must precede the background auto-copy queue');
+  assert.match(switchRoute, /if \(acct\.officialMultiAccount\)[\s\S]*else[\s\S]*reloadWorkBuddyPage/, 'official switches must not perform a second renderer reload');
+  assert.ok(switchRoute.indexOf('reloadWorkBuddyPage') < switchRoute.indexOf('startAutoCopyJob('), 'fallback reload must precede the background auto-copy queue');
   const autoCopyStart = script.indexOf('function startAutoCopyJob(');
   const autoCopyEnd = script.indexOf('\nfunction publicAutoCopyJob(', autoCopyStart);
   const autoCopy = script.slice(autoCopyStart, autoCopyEnd);
